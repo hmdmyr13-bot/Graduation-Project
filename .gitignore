@@ -1,0 +1,15 @@
+# Runtime database (rebuilt automatically from data/*.json on first run)
+ICRS/data/*.db
+ICRS/data/*.db-journal
+ICRS/data/*.db-wal
+ICRS/data/*.db-shm
+
+# Dependencies / logs
+node_modules/
+npm-debug.log*
+
+# Office lock files and OS clutter
+~$*
+Thumbs.db
+Desktop.ini
+.DS_Store

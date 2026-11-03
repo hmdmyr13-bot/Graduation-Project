@@ -1,0 +1,203 @@
+﻿course_code,course_name,section,room,day,start,end,instructor
+ARB 102,Arabic Writing,A,F076,Mon,12:00,13:40,Arabic Language Dept.
+ARB 102,Arabic Writing,B,F119,Thu,10:00,11:40,Arabic Language Dept.
+ARB 102,Arabic Writing,C,F182,Wed,14:00,15:40,Arabic Language Dept.
+COMP 111,Introduction to Computing,A,F161,Sun,10:00,11:40,Dr. Khalid Al-Zahrani
+COMP 111,Introduction to Computing,A,G099,Wed,10:00,11:40,Dr. Khalid Al-Zahrani
+COMP 111,Introduction to Computing,B,F080,Sun,12:00,13:40,Dr. Fahad Al-Shehri
+COMP 111,Introduction to Computing,B,G099,Tue,12:00,13:40,Dr. Fahad Al-Shehri
+COMP 111,Introduction to Computing,C,F117,Sun,10:00,11:40,Dr. Omar Hakami
+COMP 111,Introduction to Computing,C,G150,Wed,10:00,11:40,Dr. Omar Hakami
+ENG 101,English - 1,A,S303,Sun,14:00,15:40,English Language Dept.
+ENG 101,English - 1,A,F082,Mon,14:00,15:40,English Language Dept.
+ENG 101,English - 1,A,F187,Wed,14:00,15:40,English Language Dept.
+ENG 101,English - 1,B,S304,Sun,14:00,15:40,English Language Dept.
+ENG 101,English - 1,B,F116,Tue,14:00,15:40,English Language Dept.
+ENG 101,English - 1,B,F135,Thu,14:00,15:40,English Language Dept.
+ENG 101,English - 1,C,F081,Sun,12:00,13:40,English Language Dept.
+ENG 101,English - 1,C,F083,Tue,12:00,13:40,English Language Dept.
+ENG 101,English - 1,C,F116,Thu,12:00,13:40,English Language Dept.
+MATH 105,Calculus,A,F152,Tue,14:00,15:40,Mathematics Dept.
+MATH 105,Calculus,A,F109,Thu,14:00,15:40,Mathematics Dept.
+MATH 105,Calculus,B,F153,Mon,12:00,13:40,Mathematics Dept.
+MATH 105,Calculus,B,F078,Thu,12:00,13:40,Mathematics Dept.
+MATH 105,Calculus,C,F175,Sun,08:00,09:40,Mathematics Dept.
+MATH 105,Calculus,C,F174,Tue,08:00,09:40,Mathematics Dept.
+SLM 101,Islamic Culture - 1,A,F153,Wed,08:00,09:40,Islamic Studies Dept.
+SLM 101,Islamic Culture - 1,B,F077,Tue,08:00,09:40,Islamic Studies Dept.
+SLM 101,Islamic Culture - 1,C,F095,Sun,14:00,15:40,Islamic Studies Dept.
+COMP 112,Programming - 1,A,F117,Sun,14:00,15:40,Dr. Khalid Al-Zahrani
+COMP 112,Programming - 1,A,F106,Tue,14:00,15:40,Dr. Khalid Al-Zahrani
+COMP 112,Programming - 1,B,S293,Sun,12:00,13:40,Dr. Turki Al-Dosari
+COMP 112,Programming - 1,B,F132,Wed,12:00,13:40,Dr. Turki Al-Dosari
+COMP 112,Programming - 1,C,S292,Sun,14:00,15:40,Dr. Ahmed Al-Harbi
+COMP 112,Programming - 1,C,F132,Tue,14:00,15:40,Dr. Ahmed Al-Harbi
+ENG 102,English - 2,A,F121,Sun,10:00,11:40,English Language Dept.
+ENG 102,English - 2,A,F088,Mon,10:00,11:40,English Language Dept.
+ENG 102,English - 2,A,S303,Wed,10:00,11:40,English Language Dept.
+ENG 102,English - 2,B,F119,Sun,10:00,11:40,English Language Dept.
+ENG 102,English - 2,B,F116,Mon,10:00,11:40,English Language Dept.
+ENG 102,English - 2,B,F114,Wed,10:00,11:40,English Language Dept.
+ENG 102,English - 2,C,F135,Sun,12:00,13:40,English Language Dept.
+ENG 102,English - 2,C,F179,Tue,12:00,13:40,English Language Dept.
+ENG 102,English - 2,C,F080,Thu,12:00,13:40,English Language Dept.
+MATH 106,Matrix Algebra,A,F178,Sun,08:00,09:40,Mathematics Dept.
+MATH 106,Matrix Algebra,A,F178,Wed,08:00,09:40,Mathematics Dept.
+MATH 106,Matrix Algebra,B,F119,Tue,12:00,13:40,Mathematics Dept.
+MATH 106,Matrix Algebra,B,F135,Thu,12:00,13:40,Mathematics Dept.
+MATH 106,Matrix Algebra,C,F182,Tue,10:00,11:40,Mathematics Dept.
+MATH 106,Matrix Algebra,C,F114,Thu,10:00,11:40,Mathematics Dept.
+MATH 107,Discrete Mathematics,A,F121,Tue,08:00,09:40,Mathematics Dept.
+MATH 107,Discrete Mathematics,A,F100,Thu,08:00,09:40,Mathematics Dept.
+MATH 107,Discrete Mathematics,B,S293,Sun,14:00,15:40,Mathematics Dept.
+MATH 107,Discrete Mathematics,B,F081,Wed,14:00,15:40,Mathematics Dept.
+MATH 107,Discrete Mathematics,C,F182,Sun,08:00,09:40,Mathematics Dept.
+MATH 107,Discrete Mathematics,C,F126,Tue,08:00,09:40,Mathematics Dept.
+COMP 213,Programming - 2,A,S290,Mon,10:00,11:40,Dr. Turki Al-Dosari
+COMP 213,Programming - 2,A,F146,Wed,10:00,11:40,Dr. Turki Al-Dosari
+COMP 213,Programming - 2,B,F109,Sun,08:00,09:40,Dr. Ahmed Al-Harbi
+COMP 213,Programming - 2,B,F106,Wed,08:00,09:40,Dr. Ahmed Al-Harbi
+COMP 213,Programming - 2,C,F077,Mon,10:00,11:40,Dr. Fahad Al-Shehri
+COMP 213,Programming - 2,C,F106,Thu,10:00,11:40,Dr. Fahad Al-Shehri
+ITEC 211,Database Concepts and Design,A,F119,Sun,14:00,15:40,Dr. Fahad Al-Shehri
+ITEC 211,Database Concepts and Design,A,G126,Wed,14:00,15:40,Dr. Fahad Al-Shehri
+ITEC 211,Database Concepts and Design,B,F079,Mon,10:00,11:40,Dr. Saeed Al-Ghamdi
+ITEC 211,Database Concepts and Design,B,F155,Wed,10:00,11:40,Dr. Saeed Al-Ghamdi
+ITEC 211,Database Concepts and Design,C,F140,Sun,12:00,13:40,Dr. Ali Sharahili
+ITEC 211,Database Concepts and Design,C,G126,Wed,12:00,13:40,Dr. Ali Sharahili
+MATH 262,Statistics and Probability,A,S301,Sun,08:00,09:40,Mathematics Dept.
+MATH 262,Statistics and Probability,A,F179,Wed,08:00,09:40,Mathematics Dept.
+MATH 262,Statistics and Probability,B,F152,Mon,14:00,15:40,Mathematics Dept.
+MATH 262,Statistics and Probability,B,F135,Wed,14:00,15:40,Mathematics Dept.
+MATH 262,Statistics and Probability,C,F140,Sun,14:00,15:40,Mathematics Dept.
+MATH 262,Statistics and Probability,C,S290,Tue,14:00,15:40,Mathematics Dept.
+PHYS 204,Principles of Physics (1),A,F077,Tue,10:00,11:40,Physics Dept.
+PHYS 204,Principles of Physics (1),A,F100,Thu,10:00,11:40,Physics Dept.
+PHYS 204,Principles of Physics (1),B,F088,Mon,08:00,09:40,Physics Dept.
+PHYS 204,Principles of Physics (1),B,F088,Thu,08:00,09:40,Physics Dept.
+PHYS 204,Principles of Physics (1),C,F191,Tue,12:00,13:40,Physics Dept.
+PHYS 204,Principles of Physics (1),C,F174,Thu,12:00,13:40,Physics Dept.
+SLM 102,Islamic Culture - 2,A,F095,Tue,08:00,09:40,Islamic Studies Dept.
+SLM 102,Islamic Culture - 2,B,F077,Thu,12:00,13:40,Islamic Studies Dept.
+SLM 102,Islamic Culture - 2,C,S292,Wed,14:00,15:40,Islamic Studies Dept.
+COMP 214,Object Oriented Programming,A,S301,Sun,12:00,13:40,Dr. Khalid Al-Zahrani
+COMP 214,Object Oriented Programming,A,F146,Wed,12:00,13:40,Dr. Khalid Al-Zahrani
+COMP 214,Object Oriented Programming,B,F135,Mon,14:00,15:40,Dr. Ali Sharahili
+COMP 214,Object Oriented Programming,B,G096,Thu,14:00,15:40,Dr. Ali Sharahili
+COMP 214,Object Oriented Programming,C,S304,Mon,08:00,09:40,Dr. Turki Al-Dosari
+COMP 214,Object Oriented Programming,C,F146,Thu,08:00,09:40,Dr. Turki Al-Dosari
+COMP 231,Digital Design,A,F191,Sun,14:00,15:40,Dr. Omar Hakami
+COMP 231,Digital Design,A,G177,Tue,14:00,15:40,Dr. Omar Hakami
+COMP 231,Digital Design,B,F078,Tue,10:00,11:40,Dr. Khalid Al-Zahrani
+COMP 231,Digital Design,B,G177,Thu,10:00,11:40,Dr. Khalid Al-Zahrani
+COMP 231,Digital Design,C,F166,Tue,14:00,15:40,Dr. Fahad Al-Shehri
+COMP 231,Digital Design,C,G177,Thu,14:00,15:40,Dr. Fahad Al-Shehri
+ITEC 212,Database Management System,A,F135,Mon,12:00,13:40,Dr. Fahad Al-Shehri
+ITEC 212,Database Management System,A,F155,Thu,12:00,13:40,Dr. Fahad Al-Shehri
+ITEC 212,Database Management System,B,F100,Sun,14:00,15:40,Dr. Ibrahim Mobarki
+ITEC 212,Database Management System,B,G113,Wed,14:00,15:40,Dr. Ibrahim Mobarki
+ITEC 212,Database Management System,C,F101,Mon,10:00,11:40,Dr. Hassan Al-Malki
+ITEC 212,Database Management System,C,F155,Thu,10:00,11:40,Dr. Hassan Al-Malki
+ITEC 251,Data Communication and Computer Networks,A,F080,Sun,10:00,11:40,Dr. Yasser Madkhali
+ITEC 251,Data Communication and Computer Networks,A,G102,Wed,10:00,11:40,Dr. Yasser Madkhali
+ITEC 251,Data Communication and Computer Networks,B,F081,Tue,12:00,13:40,Dr. Omar Hakami
+ITEC 251,Data Communication and Computer Networks,B,G102,Thu,12:00,13:40,Dr. Omar Hakami
+ITEC 251,Data Communication and Computer Networks,C,S292,Mon,12:00,13:40,Dr. Majed Al-Otaibi
+ITEC 251,Data Communication and Computer Networks,C,F142,Thu,12:00,13:40,Dr. Majed Al-Otaibi
+PHYS 205,Principles of Physics (2),A,F080,Mon,14:00,15:40,Physics Dept.
+PHYS 205,Principles of Physics (2),A,F078,Wed,14:00,15:40,Physics Dept.
+PHYS 205,Principles of Physics (2),B,F179,Sun,08:00,09:40,Physics Dept.
+PHYS 205,Principles of Physics (2),B,F127,Tue,08:00,09:40,Physics Dept.
+PHYS 205,Principles of Physics (2),C,F083,Sun,10:00,11:40,Physics Dept.
+PHYS 205,Principles of Physics (2),C,F100,Tue,10:00,11:40,Physics Dept.
+COMP 315,Web Programming,A,F187,Sun,08:00,09:40,Dr. Hassan Al-Malki
+COMP 315,Web Programming,A,G091,Wed,08:00,09:40,Dr. Hassan Al-Malki
+COMP 315,Web Programming,B,F119,Mon,12:00,13:40,Dr. Ahmed Al-Harbi
+COMP 315,Web Programming,B,G145,Wed,12:00,13:40,Dr. Ahmed Al-Harbi
+COMP 321,Data Structures and Algorithms,A,F135,Tue,08:00,09:40,Dr. Majed Al-Otaibi
+COMP 321,Data Structures and Algorithms,A,F132,Thu,08:00,09:40,Dr. Majed Al-Otaibi
+COMP 321,Data Structures and Algorithms,B,F121,Sun,14:00,15:40,Dr. Yasser Madkhali
+COMP 321,Data Structures and Algorithms,B,F146,Tue,14:00,15:40,Dr. Yasser Madkhali
+COMP 332,Computer Architecture,A,F171,Mon,14:00,15:40,Dr. Omar Hakami
+COMP 332,Computer Architecture,A,G180,Thu,14:00,15:40,Dr. Omar Hakami
+COMP 332,Computer Architecture,B,F081,Sun,10:00,11:40,Dr. Fahad Al-Shehri
+COMP 332,Computer Architecture,B,G180,Tue,10:00,11:40,Dr. Fahad Al-Shehri
+ITEC 321,Human Computer Interaction,A,F117,Mon,12:00,13:40,Dr. Hassan Al-Malki
+ITEC 321,Human Computer Interaction,A,G099,Wed,12:00,13:40,Dr. Hassan Al-Malki
+ITEC 321,Human Computer Interaction,B,F140,Mon,14:00,15:40,Dr. Yasser Madkhali
+ITEC 321,Human Computer Interaction,B,G099,Thu,14:00,15:40,Dr. Yasser Madkhali
+MATH 326,Linear Algebra,A,F160,Sun,10:00,11:40,Mathematics Dept.
+MATH 326,Linear Algebra,A,F079,Tue,10:00,11:40,Mathematics Dept.
+MATH 326,Linear Algebra,B,F083,Sun,12:00,13:40,Mathematics Dept.
+MATH 326,Linear Algebra,B,F082,Tue,12:00,13:40,Mathematics Dept.
+COMP 316,Principles of Programming Languages,A,F109,Sun,14:00,15:40,Dr. Saeed Al-Ghamdi
+COMP 316,Principles of Programming Languages,A,F160,Tue,14:00,15:40,Dr. Saeed Al-Ghamdi
+COMP 316,Principles of Programming Languages,B,F166,Tue,08:00,09:40,Dr. Hassan Al-Malki
+COMP 316,Principles of Programming Languages,B,F126,Thu,08:00,09:40,Dr. Hassan Al-Malki
+COMP 322,Design and Analysis of Algorithms,A,F080,Tue,12:00,13:40,Dr. Saeed Al-Ghamdi
+COMP 322,Design and Analysis of Algorithms,A,F152,Thu,12:00,13:40,Dr. Saeed Al-Ghamdi
+COMP 322,Design and Analysis of Algorithms,B,F179,Sun,10:00,11:40,Dr. Ali Sharahili
+COMP 322,Design and Analysis of Algorithms,B,S293,Wed,10:00,11:40,Dr. Ali Sharahili
+COMP 323,Computer Security and Privacy,A,S301,Mon,12:00,13:40,Dr. Nasser Al-Faifi
+COMP 323,Computer Security and Privacy,A,F134,Wed,12:00,13:40,Dr. Nasser Al-Faifi
+COMP 323,Computer Security and Privacy,B,F076,Sun,12:00,13:40,Dr. Hassan Al-Malki
+COMP 323,Computer Security and Privacy,B,F076,Tue,12:00,13:40,Dr. Hassan Al-Malki
+COMP 324,Graph Theory and Applications,A,S304,Mon,14:00,15:40,Dr. Majed Al-Otaibi
+COMP 324,Graph Theory and Applications,A,F082,Wed,14:00,15:40,Dr. Majed Al-Otaibi
+COMP 324,Graph Theory and Applications,B,F095,Mon,08:00,09:40,Dr. Nasser Al-Faifi
+COMP 324,Graph Theory and Applications,B,F134,Wed,08:00,09:40,Dr. Nasser Al-Faifi
+COMP 333,Operating Systems,A,F171,Sun,10:00,11:40,Dr. Turki Al-Dosari
+COMP 333,Operating Systems,A,F090,Tue,10:00,11:40,Dr. Turki Al-Dosari
+COMP 333,Operating Systems,B,F109,Tue,14:00,15:40,Dr. Majed Al-Otaibi
+COMP 333,Operating Systems,B,F090,Thu,14:00,15:40,Dr. Majed Al-Otaibi
+COMP 371,Software Engineering,A,F101,Sun,08:00,09:40,Dr. Saeed Al-Ghamdi
+COMP 371,Software Engineering,A,G123,Wed,08:00,09:40,Dr. Saeed Al-Ghamdi
+COMP 371,Software Engineering,B,F076,Mon,14:00,15:40,Dr. Turki Al-Dosari
+COMP 371,Software Engineering,B,G123,Wed,14:00,15:40,Dr. Turki Al-Dosari
+COMP 417,Enterprise Application Development,A,F119,Sun,12:00,13:40,Dr. Saeed Al-Ghamdi
+COMP 417,Enterprise Application Development,A,G107,Wed,12:00,13:40,Dr. Saeed Al-Ghamdi
+COMP 434,Parallel and Distributed Computing,A,F174,Mon,14:00,15:40,Dr. Ahmed Al-Harbi
+COMP 434,Parallel and Distributed Computing,A,G129,Thu,14:00,15:40,Dr. Ahmed Al-Harbi
+COMP 441,Artificial Intelligence,A,F166,Mon,10:00,11:40,Dr. Ibrahim Mobarki
+COMP 441,Artificial Intelligence,A,G167,Thu,10:00,11:40,Dr. Ibrahim Mobarki
+COMP 452,Cloud Computing,A,F187,Mon,12:00,13:40,Dr. Yasser Madkhali
+COMP 452,Cloud Computing,A,G156,Thu,12:00,13:40,Dr. Yasser Madkhali
+COMP 453,Data Science,A,F108,Sun,10:00,11:40,Dr. Ahmed Al-Harbi
+COMP 453,Data Science,A,G161,Wed,10:00,11:40,Dr. Ahmed Al-Harbi
+COMP 442,Machine Learning,A,F175,Mon,12:00,13:40,Dr. Ibrahim Mobarki
+COMP 442,Machine Learning,A,G167,Thu,12:00,13:40,Dr. Ibrahim Mobarki
+COMP 451,Data Modeling and Simulation,A,F160,Sun,08:00,09:40,Dr. Omar Hakami
+COMP 451,Data Modeling and Simulation,A,F116,Wed,08:00,09:40,Dr. Omar Hakami
+COMP 454,Data Mining,A,S302,Mon,14:00,15:40,Dr. Saeed Al-Ghamdi
+COMP 454,Data Mining,A,G161,Thu,14:00,15:40,Dr. Saeed Al-Ghamdi
+COMP 461,Computer Graphics,A,F166,Sun,10:00,11:40,Dr. Saeed Al-Ghamdi
+COMP 461,Computer Graphics,A,G153,Tue,10:00,11:40,Dr. Saeed Al-Ghamdi
+COMP 472,Software Project Management,A,F153,Mon,08:00,09:40,Dr. Ahmed Al-Harbi
+COMP 472,Software Project Management,A,G150,Thu,08:00,09:40,Dr. Ahmed Al-Harbi
+COMP 473,Software Requirements Engineering,A,S293,Mon,10:00,11:40,Dr. Majed Al-Otaibi
+COMP 473,Software Requirements Engineering,A,F116,Wed,10:00,11:40,Dr. Majed Al-Otaibi
+COMP 525,Cryptography,A,F101,Mon,12:00,13:40,Dr. Omar Hakami
+COMP 525,Cryptography,A,F081,Wed,12:00,13:40,Dr. Omar Hakami
+COMP 535,Theory of Computation,A,F079,Sun,12:00,13:40,Dr. Majed Al-Otaibi
+COMP 535,Theory of Computation,A,F174,Tue,12:00,13:40,Dr. Majed Al-Otaibi
+COMP 543,Artificial Neural Network,A,S293,Sun,08:00,09:40,Dr. Ibrahim Mobarki
+COMP 543,Artificial Neural Network,A,F114,Wed,08:00,09:40,Dr. Ibrahim Mobarki
+COMP 555,Mobile Computing,A,F081,Mon,10:00,11:40,Dr. Nasser Al-Faifi
+COMP 555,Mobile Computing,A,G107,Wed,10:00,11:40,Dr. Nasser Al-Faifi
+COMP 574,Software Architecture & Design,A,F126,Tue,14:00,15:40,Dr. Turki Al-Dosari
+COMP 574,Software Architecture & Design,A,F078,Thu,14:00,15:40,Dr. Turki Al-Dosari
+COMP 582,Graduation Project Phase - 1,A,F111,Sun,10:00,11:40,Dr. Nasser Al-Faifi
+COMP 593,Seminar,A,F134,Mon,14:00,15:40,Dr. Ibrahim Mobarki
+COMP 527,Ethical Hacking,A,F126,Tue,12:00,13:40,Dr. Nasser Al-Faifi
+COMP 527,Ethical Hacking,A,F119,Thu,12:00,13:40,Dr. Nasser Al-Faifi
+COMP 545,Natural Language Processing,A,S292,Sun,12:00,13:40,Dr. Ibrahim Mobarki
+COMP 545,Natural Language Processing,A,F174,Wed,12:00,13:40,Dr. Ibrahim Mobarki
+COMP 556,Internet of Things (IoT),A,F117,Tue,10:00,11:40,Dr. Yasser Madkhali
+COMP 556,Internet of Things (IoT),A,G172,Thu,10:00,11:40,Dr. Yasser Madkhali
+COMP 562,Computer Vision,A,S290,Mon,14:00,15:40,Dr. Khalid Al-Zahrani
+COMP 562,Computer Vision,A,F081,Thu,14:00,15:40,Dr. Khalid Al-Zahrani
+COMP 575,Software Testing and Quality Assurance,A,F160,Mon,08:00,09:40,Dr. Ali Sharahili
+COMP 575,Software Testing and Quality Assurance,A,F166,Wed,08:00,09:40,Dr. Ali Sharahili
+COMP 583,Graduation Project Phase - 2,A,F085,Sun,08:00,09:40,Dr. Yasser Madkhali
+COMP 591,Computer and Professional Ethics,A,F160,Mon,12:00,13:40,Dr. Khalid Al-Zahrani
+COMP 592,Entrepreneurship and Innovation,A,F135,Wed,10:00,11:40,Dr. Hassan Al-Malki

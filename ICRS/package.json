@@ -1,0 +1,15 @@
+{
+  "name": "icrs",
+  "version": "1.0.0",
+  "description": "Intelligent Classroom Reservation System - Jazan University graduation project (group 15020)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --no-warnings server.js --open",
+    "reset": "node --no-warnings server.js --reset --open",
+    "test": "node --no-warnings --test test/api.test.js"
+  }
+}
