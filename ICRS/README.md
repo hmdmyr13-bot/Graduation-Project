@@ -38,7 +38,23 @@ A 4-digit code is then emailed to that address, and the account is created only 
 their university email and password.
 
 **Administrator.** Signs in with the username `hmdmyr-ICRS-ad@s`. Its password is not written anywhere in the
-project, only its scrypt hash (in `src/seed.js`); the owner of the project has it.
+project, only its scrypt hash (in `src/seed.js`); the owner of the project has it. Give the administrator account
+an email (*Users*) so it can use *Forgot your password?* too.
+
+**Passwords.**
+- *Change password*: anyone signed in clicks their name at the top (*My account*); the current password is needed.
+- *Forgot your password?* (sign-in page): a 4-digit code is emailed to the account's address (10 minutes, 5 tries),
+  then a new password is chosen. The answer looks the same for an email with no account, so the form cannot reveal
+  who has one.
+- An administrator can also set a new password for anyone from *Users*.
+- Any new password (all three ways) signs the account out on its other devices.
+
+**Protection against guessing.** Five wrong passwords for one account from one address pause signing in to it
+from there for 15 minutes (even with the right password); 100 from one address pause that address. The form says
+how many tries are left. Code emails (sign-up and password reset) are capped at 5 per email address per hour,
+30 per visitor address per hour (a campus can share one address) and 300 per day for the whole site, so the
+sending Gmail account cannot be used to flood inboxes. Behind the Cloudflare tunnel the visitor's real address
+comes from the `CF-Connecting-IP` header (trusted only on requests that reach the server from this computer).
 
 **Sending the codes.** Copy `mail.example.json` to `mail.json` (kept out of git), fill in a Gmail address and its
 16-letter app password (the Google account needs 2-Step Verification: Google Account → Security → App passwords),
@@ -135,6 +151,9 @@ The four ERD entities, with the fields the features need, plus four supporting t
 | `enrollments` | student, course_code, section |
 | `notifications` | user, kind, data, is_read |
 | `sessions` | login sessions |
+| `signups`, `password_resets` | emailed 4-digit codes waiting to be entered (sign-up, forgot password) |
+| `mail_log` | code emails asked for, to cap them per visitor address and per day |
+| `reservations_trash` | requests the administrator deleted, restorable for two hours |
 
 Compared with the ERD in the report:
 
@@ -158,6 +177,9 @@ ICRS/
 │  ├─ xlsx.js             Excel (.xlsx) reader built on zlib (no packages)
 │  ├─ seed.js             loads rooms and courses, demo accounts, generated timetable
 │  ├─ auth.js             password hashing and sessions
+│  ├─ accounts.js         sign-up, forgot / change password, emailed codes and their limits
+│  ├─ guard.js            pauses signing in after too many wrong passwords
+│  ├─ mail.js             small SMTP client for the code emails
 │  ├─ db.js               SQLite schema
 │  ├─ notify.js, time.js, http.js
 ├─ public/                the web interface (Arabic / English, RTL aware, light / dark theme)

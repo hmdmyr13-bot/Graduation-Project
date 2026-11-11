@@ -902,3 +902,173 @@ test('personal schedules come from enrollments and teaching assignments', async 
   const i = await call(instructor, 'GET', '/api/my/schedule');
   assert.ok(i.data.lectures.length > 0);
 });
+
+// ---- Accounts and passwords -------------------------------------------------------------------
+// An account made directly in the database with a known password (username = its university email).
+function makeAccount(email, password, role = 'student') {
+  const { lastInsertRowid } = db.prepare('INSERT INTO users (username, name, role, email, password_hash) VALUES (?, ?, ?, ?, ?)')
+    .run(email, 'Account Test', role, email, auth.hashPassword(password));
+  return Number(lastInsertRowid);
+}
+const sessionsOf = id => db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').get(id).n;
+
+test('administrators edit accounts whose username is an email, and a new password signs them out', async () => {
+  const admin = adminLogin();
+  const id = makeAccount('202400001@stu.jazanu.edu.sa', 'first123');
+  await login('202400001@stu.jazanu.edu.sa', 'first123');
+  assert.equal(sessionsOf(id), 1);
+  const renamed = await call(admin, 'PUT', `/api/admin/users/${id}`, { name: 'Renamed By Admin' });
+  assert.equal(renamed.status, 200, JSON.stringify(renamed.data));
+  assert.equal(db.prepare('SELECT name FROM users WHERE id = ?').get(id).name, 'Renamed By Admin');
+  assert.equal(sessionsOf(id), 1, 'a rename keeps them signed in');
+  assert.equal((await call(admin, 'PUT', `/api/admin/users/${id}`, { password: 'second123' })).status, 200);
+  assert.equal(sessionsOf(id), 0, 'a new password signs them out');
+  assert.equal((await call(null, 'POST', '/api/login', { username: '202400001@stu.jazanu.edu.sa', password: 'second123' })).status, 200);
+
+  // The administrator account itself (its username has an "@" too) can be edited.
+  const boss = db.prepare("SELECT id FROM users WHERE username = 'hmdmyr-ICRS-ad@s'").get();
+  assert.equal((await call(admin, 'PUT', `/api/admin/users/${boss.id}`, { email: 'boss@jazanu.edu.sa' })).status, 200);
+  // Spaces are still refused.
+  assert.equal((await call(admin, 'PUT', `/api/admin/users/${id}`, { username: 'has space' })).data.error, 'invalid_username');
+});
+
+test('signing in pauses after five wrong passwords for an account, even with the right one', async () => {
+  const email = '202400002@stu.jazanu.edu.sa';
+  makeAccount(email, 'right123');
+  const tries = [];
+  for (let i = 0; i < 5; i++) tries.push(await call(null, 'POST', '/api/login', { username: email, password: `wrong${i}` }));
+  assert.deepEqual(tries.map(r => r.status), [401, 401, 401, 401, 429]);
+  assert.deepEqual(tries.slice(0, 4).map(r => r.data.left), [4, 3, 2, 1]);
+  assert.equal(tries[4].data.error, 'too_many_attempts');
+  assert.equal(tries[4].data.minutes, 15);
+  const right = await call(null, 'POST', '/api/login', { username: email.toUpperCase(), password: 'right123' });
+  assert.equal(right.status, 429, 'paused even with the right password (and any letter case)');
+  // Other accounts are not affected.
+  assert.equal((await call(null, 'POST', '/api/login', { username: 'student', password: '123456' })).status, 200);
+
+  // Username and email of one account share the count; resetting the password by email ends the pause.
+  const id = Number(db.prepare("INSERT INTO users (username, name, role, email, password_hash) VALUES ('lock.user', 'Lock Test', 'instructor', 'lockuser@jazanu.edu.sa', ?)")
+    .run(auth.hashPassword('right123')).lastInsertRowid);
+  const mixed = [];
+  for (const name of ['lock.user', 'LOCKUSER@jazanu.edu.sa', 'lock.user', 'lockuser@jazanu.edu.sa', 'Lock.User']) {
+    mixed.push((await call(null, 'POST', '/api/login', { username: name, password: 'nope' })).status);
+  }
+  assert.deepEqual(mixed, [401, 401, 401, 401, 429]);
+  await call(null, 'POST', '/api/password/forgot', { email: 'lockuser@jazanu.edu.sa' });
+  const reset = await call(null, 'POST', '/api/password/reset', { email: 'lockuser@jazanu.edu.sa', code: codeOf(outbox.at(-1)), password: 'brandnew1' });
+  assert.equal(reset.status, 200);
+  assert.equal((await call(null, 'POST', '/api/login', { username: 'lock.user', password: 'brandnew1' })).status, 200, 'no longer paused');
+  assert.equal(sessionsOf(id), 2);
+});
+
+test('forgot password: a code by email, then a new password; unknown emails look the same', async () => {
+  const email = '202400003@stu.jazanu.edu.sa';
+  const id = makeAccount(email, 'old12345');
+  const old = await login(email, 'old12345');
+
+  // An email with no account: the same answer, and nothing is sent.
+  const sentBefore = outbox.length;
+  const unknown = await call(null, 'POST', '/api/password/forgot', { email: '202499999@stu.jazanu.edu.sa' });
+  assert.equal(unknown.status, 200);
+  assert.deepEqual(Object.keys(unknown.data).sort(), ['delivery', 'email', 'from', 'minutes', 'resendSeconds']);
+  assert.equal(outbox.length, sentBefore);
+  assert.equal((await call(null, 'POST', '/api/password/reset', { email: '202499999@stu.jazanu.edu.sa', code: '1234', password: 'new12345' })).data.error, 'code_wrong');
+  assert.equal((await call(null, 'POST', '/api/password/forgot', { email: 'not-an-email' })).data.error, 'email_format');
+
+  const start = await call(null, 'POST', '/api/password/forgot', { email: email.toUpperCase() });
+  assert.deepEqual(Object.keys(start.data).sort(), Object.keys(unknown.data).sort());
+  const sent = outbox.at(-1);
+  assert.equal(sent.to, email);
+  const code = codeOf(sent);
+  assert.equal((await call(null, 'POST', '/api/password/forgot', { email })).data.error, 'code_wait');
+  // A weak password is refused without using up a try; a wrong code uses one.
+  assert.equal((await call(null, 'POST', '/api/password/reset', { email, code, password: 'short' })).data.error, 'weak_new_password');
+  const wrong = await call(null, 'POST', '/api/password/reset', { email, code: code === '0000' ? '1111' : '0000', password: 'new12345' });
+  assert.deepEqual([wrong.data.error, wrong.data.left], ['code_wrong', 4]);
+  const done = await call(null, 'POST', '/api/password/reset', { email, code, password: 'new12345' });
+  assert.equal(done.status, 200);
+  assert.ok(done.headers.get('set-cookie').startsWith('icrs_session='));
+  assert.equal((await call(old, 'GET', '/api/me')).status, 401, 'devices signed in before are signed out');
+  assert.equal(sessionsOf(id), 1);
+  assert.equal((await call(null, 'POST', '/api/login', { username: email, password: 'old12345' })).status, 401);
+  assert.equal((await call(null, 'POST', '/api/login', { username: email, password: 'new12345' })).status, 200);
+  assert.equal((await call(null, 'POST', '/api/password/reset', { email, code, password: 'again1234' })).data.error, 'reset_not_found', 'a code works once');
+});
+
+test('ten wrong codes in a day lock that email\'s codes for the rest of the day', async () => {
+  const email = '202400005@stu.jazanu.edu.sa';
+  makeAccount(email, 'safe1234');
+  await call(null, 'POST', '/api/password/forgot', { email });
+  const code = codeOf(outbox.at(-1));
+  const other = code === '0000' ? '1111' : '0000';
+  for (let i = 0; i < 5; i++) await call(null, 'POST', '/api/password/reset', { email, code: other, password: 'new12345' });
+  // A second code a minute later: five more wrong tries reach the daily cap.
+  const aMinuteAgo = () => db.prepare('UPDATE password_resets SET sent_at = ? WHERE email = ?').run(Date.now() - 61000, email);
+  aMinuteAgo();
+  await call(null, 'POST', '/api/password/forgot', { email });
+  const second = codeOf(outbox.at(-1));
+  for (let i = 0; i < 5; i++) await call(null, 'POST', '/api/password/reset', { email, code: second === '0000' ? '1111' : '0000', password: 'new12345' });
+  // Now even a fresh, right code is refused until the day is over, and no more codes are sent.
+  aMinuteAgo();
+  db.prepare('UPDATE password_resets SET attempts = 0 WHERE email = ?').run(email);
+  const locked = await call(null, 'POST', '/api/password/forgot', { email });
+  assert.equal(locked.data.error, 'code_locked_day');
+  assert.ok(locked.data.hours >= 23 && locked.data.hours <= 24);
+  assert.equal((await call(null, 'POST', '/api/password/reset', { email, code: second, password: 'new12345' })).data.error, 'code_locked_day');
+  assert.equal((await call(null, 'POST', '/api/login', { username: email, password: 'safe1234' })).status, 200, 'the password is unchanged');
+});
+
+test('signed-in people change their password with the current one; other devices are signed out', async () => {
+  const email = '202400004@stu.jazanu.edu.sa';
+  const id = makeAccount(email, 'mine1234');
+  const here = await login(email, 'mine1234');
+  const phone = await login(email, 'mine1234');
+  const change = body => call(here, 'POST', '/api/me/password', body);
+  assert.equal((await change({ current: 'nope1234', password: 'next1234' })).data.error, 'wrong_current_password');
+  assert.equal((await change({ current: 'mine1234', password: 'short' })).data.error, 'weak_new_password');
+  assert.equal((await change({ current: 'mine1234', password: 'mine1234' })).data.error, 'same_password');
+  const ok = await change({ current: 'mine1234', password: 'next1234' });
+  assert.deepEqual(ok.data, { ok: true, signedOut: 1 });
+  assert.equal((await call(here, 'GET', '/api/me')).status, 200, 'this device stays signed in');
+  assert.equal((await call(phone, 'GET', '/api/me')).status, 401, 'the other device is signed out');
+  assert.equal(sessionsOf(id), 1);
+  assert.equal((await call(null, 'POST', '/api/login', { username: email, password: 'next1234' })).status, 200);
+  assert.equal((await call(null, 'POST', '/api/me/password', { current: 'x', password: 'y' })).status, 401);
+});
+
+test('code emails are capped per visitor address and per day', async () => {
+  const send = (email, address) => fetch(`${base}/api/register/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(address ? { 'CF-Connecting-IP': address } : {}) },
+    body: JSON.stringify({ email, name: 'Cap Test', password: 'secret123' }),
+  }).then(async r => ({ status: r.status, data: await r.json() }));
+  const fill = (ip, n, delivered = 1) => {
+    const add = db.prepare('INSERT INTO mail_log (ip, kind, delivered, at) VALUES (?, ?, ?, ?)');
+    db.exec('BEGIN');
+    for (let i = 0; i < n; i++) add.run(ip, 'signup', delivered, Date.now() - 1000);
+    db.exec('COMMIT');
+  };
+  try {
+    // 30 code emails asked from one address within the hour: that address waits; others do not.
+    fill('203.0.113.9', 30);
+    const capped = await send('202400010@stu.jazanu.edu.sa', '203.0.113.9');
+    assert.equal(capped.status, 429);
+    assert.equal(capped.data.error, 'too_many_codes_ip');
+    assert.ok(capped.data.minutes >= 1 && capped.data.minutes <= 60);
+    assert.equal((await send('202400011@stu.jazanu.edu.sa', '198.51.100.7')).status, 200);
+    // Password reset codes count too.
+    const reset = await fetch(`${base}/api/password/forgot`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.9' },
+      body: JSON.stringify({ email: 'student@stu.jazanu.edu.sa' }),
+    });
+    assert.equal(reset.status, 429);
+
+    // 300 delivered in the last day across everyone: no more until the next day.
+    db.prepare('DELETE FROM mail_log').run();
+    fill('192.0.2.1', 300);
+    const daily = await send('202400012@stu.jazanu.edu.sa', '198.51.100.8');
+    assert.deepEqual([daily.status, daily.data.error], [429, 'mail_daily_limit']);
+  } finally {
+    db.prepare('DELETE FROM mail_log').run();
+  }
+});

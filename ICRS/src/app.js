@@ -11,6 +11,7 @@ import * as avail from './availability.js';
 import * as booking from './reservations.js';
 import * as timetable from './timetable.js';
 import { notify } from './notify.js';
+import { createLoginGuard, clientIp, LOGIN_LIMITS } from './guard.js';
 import { today, nowTime, isDate, toMin, fromMin, dayOfWeek } from './time.js';
 
 const PUBLIC_DIR = path.join(ROOT, 'public');
@@ -136,7 +137,9 @@ function userInput(body, existing = {}) {
   for (const k of ['username', 'name', 'role', 'email']) {
     if (body[k] !== undefined) v[k] = typeof body[k] === 'string' ? body[k].trim() : body[k];
   }
-  if (!/^[A-Za-z0-9._-]{3,32}$/.test(v.username || '')) throw bad('invalid_username');
+  // Accounts made by sign-up use their university email as the username, and the administrator's
+  // username has an "@" too, so "@" is allowed (no spaces).
+  if (!/^[A-Za-z0-9._@-]{3,100}$/.test(v.username || '')) throw bad('invalid_username');
   if (!v.name || v.name.length < 2 || v.name.length > 80) throw bad('invalid_name');
   if (!ROLES.includes(v.role)) throw bad('invalid_role');
   v.email = v.email || null;
@@ -156,8 +159,9 @@ function parseEnrollments(text) {
   return out;
 }
 
-export function createApp(db) {
+export function createApp(db, { loginLimits = LOGIN_LIMITS } = {}) {
   const routes = [];
+  const guard = createLoginGuard(loginLimits);
   const on = (method, pattern, handler, access = 'user') => {
     const keys = [];
     const re = new RegExp(`^${pattern.replace(/:(\w+)/g, (_, k) => (keys.push(k), '([^/]+)'))}$`);
@@ -180,21 +184,65 @@ export function createApp(db) {
   };
 
   // ---- Authentication -------------------------------------------------------------------
-  on('POST', '/api/login', ({ body, res }) => {
-    const user = auth.login(db, String(body.username ?? '').trim(), String(body.password ?? ''));
-    if (!user) throw new HttpError(401, 'bad_credentials');
+  // Wrong passwords are counted (see guard.js): after five for one account from one address, signing in
+  // to it from there pauses for 15 minutes, even with the right password.
+  // Tries are counted per account, whether it is typed as its username or its email.
+  const guardKey = typed => {
+    const id = db.prepare('SELECT id FROM users WHERE username = ? OR lower(email) = lower(?) ORDER BY username = ? DESC LIMIT 1')
+      .get(typed, typed, typed)?.id;
+    return id ? `user:${id}` : typed;
+  };
+  on('POST', '/api/login', ({ req, body, res }) => {
+    const username = String(body.username ?? '').trim();
+    const ip = clientIp(req);
+    const key = guardKey(username);
+    guard.check(key, ip);
+    const user = auth.login(db, username, String(body.password ?? ''));
+    if (!user) {
+      const left = guard.fail(key, ip);
+      if (left === 0) throw new HttpError(429, 'too_many_attempts', { minutes: loginLimits.minutes });
+      throw new HttpError(401, 'bad_credentials', { left, minutes: loginLimits.minutes });
+    }
+    guard.success(key, ip);
     res.setHeader('Set-Cookie', sessionCookie(auth.createSession(db, user.id), auth.SESSION_SECONDS));
     return { user: publicUser(user) };
   }, 'public');
 
   // Sign-up with a university email: details → code by email → account (and signed in).
-  on('POST', '/api/register/start', ({ body }) => accounts.startSignup(db, body), 'public');
-  on('POST', '/api/register/resend', ({ body }) => accounts.resendCode(db, body), 'public');
+  on('POST', '/api/register/start', ({ req, body }) => accounts.startSignup(db, body, { ip: clientIp(req) }), 'public');
+  on('POST', '/api/register/resend', ({ req, body }) => accounts.resendCode(db, body, { ip: clientIp(req) }), 'public');
   on('POST', '/api/register/verify', ({ body, res }) => {
     const user = accounts.verifySignup(db, body);
     res.setHeader('Set-Cookie', sessionCookie(auth.createSession(db, user.id), auth.SESSION_SECONDS));
     return { user: publicUser(user) };
   }, 'public');
+
+  // Forgot password: a code to the account's email, then the code and a new password (and signed in).
+  on('POST', '/api/password/forgot', ({ req, body }) => accounts.startReset(db, body, { ip: clientIp(req) }), 'public');
+  on('POST', '/api/password/reset', ({ req, body, res }) => {
+    const user = accounts.finishReset(db, body);
+    guard.success(`user:${user.id}`, clientIp(req)); // the emailed code proved it is theirs: wrong tries are forgiven
+    res.setHeader('Set-Cookie', sessionCookie(auth.createSession(db, user.id), auth.SESSION_SECONDS));
+    return { user: publicUser(user) };
+  }, 'public');
+
+  // Change password while signed in (needs the current one; wrong ones count like wrong sign-ins).
+  on('POST', '/api/me/password', ({ req, user, body, token }) => {
+    const ip = clientIp(req);
+    const key = `user:${user.id}`;
+    guard.check(key, ip);
+    try {
+      const done = accounts.changePassword(db, user, body, token);
+      guard.success(key, ip);
+      return done;
+    } catch (err) {
+      if (err.code === 'wrong_current_password') {
+        const left = guard.fail(key, ip);
+        if (left === 0) throw new HttpError(429, 'too_many_attempts', { minutes: loginLimits.minutes });
+      }
+      throw err;
+    }
+  });
 
   on('POST', '/api/logout', ({ token, res }) => {
     if (token) auth.destroySession(db, token);
@@ -422,7 +470,7 @@ export function createApp(db) {
     }));
   }, 'admin');
 
-  on('PUT', '/api/admin/users/:id', ({ user, params, body }) => {
+  on('PUT', '/api/admin/users/:id', ({ user, params, body, token }) => {
     const existing = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(params.id) || 0);
     if (!existing) throw new HttpError(404, 'user_not_found');
     const v = userInput(body, existing);
@@ -431,7 +479,11 @@ export function createApp(db) {
     if (password && password.length < 6) throw bad('weak_password');
     return uniqueUsername(() => transaction(db, () => {
       db.prepare('UPDATE users SET username = ?, name = ?, role = ?, email = ? WHERE id = ?').run(v.username, v.name, v.role, v.email, existing.id);
-      if (password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(password), existing.id);
+      if (password) {
+        db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(auth.hashPassword(password), existing.id);
+        // A new password signs the account out everywhere (except this administrator's own session).
+        db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(existing.id, token || '');
+      }
       saveEnrollments(existing.id, v.role, v.role === 'student' ? body.enrollments : '');
       return { id: existing.id };
     }));

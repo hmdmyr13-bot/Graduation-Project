@@ -95,6 +95,38 @@ CREATE TABLE IF NOT EXISTS signups (
   first_sent_at INTEGER NOT NULL DEFAULT 0
 );
 
+-- "Forgot my password": a 4-digit code sent to the account's email. user_id is NULL when no account has
+-- that email (nothing is sent then, but the answer looks the same, so nobody can test which emails exist).
+CREATE TABLE IF NOT EXISTS password_resets (
+  email         TEXT PRIMARY KEY,
+  user_id       INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  code_hash     TEXT NOT NULL DEFAULT '',
+  expires_at    INTEGER NOT NULL DEFAULT 0,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  sent_at       INTEGER NOT NULL DEFAULT 0,
+  sends         INTEGER NOT NULL DEFAULT 0,
+  first_sent_at INTEGER NOT NULL DEFAULT 0
+);
+
+-- Every code email asked for (sign-up and password reset), to cap them per address and per day so the
+-- sending Gmail account is never used to flood people.
+CREATE TABLE IF NOT EXISTS mail_log (
+  id        INTEGER PRIMARY KEY,
+  ip        TEXT NOT NULL,
+  kind      TEXT NOT NULL,
+  delivered INTEGER NOT NULL DEFAULT 1,
+  at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_mail_log_at ON mail_log(at);
+
+-- Wrong codes typed for an email (sign-up or password reset), to cap them per day: with 5 tries per code and
+-- new codes every few minutes, a 4-digit code could otherwise be guessed in a day.
+CREATE TABLE IF NOT EXISTS code_failures (
+  email TEXT NOT NULL,
+  at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_code_failures ON code_failures(email, at);
+
 -- Requests the administrator cleaned up: kept for two hours (restore) and then deleted for good.
 -- data is the reservation row as JSON; seq gives the order of deletion ("restore the last one").
 CREATE TABLE IF NOT EXISTS reservations_trash (

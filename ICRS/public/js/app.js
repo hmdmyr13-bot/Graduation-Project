@@ -205,6 +205,49 @@ function emailKind(raw) {
 }
 
 let signup = null; // the sign-up waiting for its code: { email, role, name, delivery, resendAt, minutes }
+let reset = null; // the password reset waiting for its code: { email, delivery, from, resendAt, minutes }
+
+const codeBoxesHtml = () => `<div class="code-boxes" dir="ltr">${[0, 1, 2, 3].map(i => `<input class="code-box" inputmode="numeric" maxlength="1" aria-label="${te('verify.digit', { n: i + 1 })}" ${i === 0 ? 'autocomplete="one-time-code"' : ''}>`).join('')}</div>`;
+
+// Four one-digit boxes for an emailed code: typing moves along, Backspace goes back, a pasted or
+// auto-filled code spreads over the boxes, and onFull runs once all four are filled. Returns the code.
+function wireCodeBoxes(boxes, onFull) {
+  const code = () => boxes.map(b => b.value).join('');
+  const fill = digits => {
+    [...digits].slice(0, 4).forEach((d, i) => { boxes[i].value = d; });
+    boxes[Math.min(digits.length, 3)].focus();
+    if (code().length === 4) onFull();
+  };
+  boxes.forEach((b, i) => {
+    b.addEventListener('input', () => {
+      const digits = toAscii(b.value).replace(/\D/g, '');
+      if (digits.length > 1) return fill(code().slice(0, i) + digits); // typed fast or pasted into one box
+      b.value = digits;
+      if (digits && i < 3) boxes[i + 1].focus();
+      if (code().length === 4) onFull();
+    });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' && !b.value && i > 0) boxes[i - 1].focus();
+    });
+    b.addEventListener('paste', e => {
+      e.preventDefault();
+      fill(toAscii(e.clipboardData.getData('text')).replace(/\D/g, ''));
+    });
+  });
+  return code;
+}
+
+// "Resend" waits a minute between codes; at() gives the moment it may be pressed again.
+function resendCountdown(button, at) {
+  const tick = () => {
+    if (!button.isConnected) return;
+    const left = Math.ceil((at() - Date.now()) / 1000);
+    button.disabled = left > 0;
+    button.textContent = left > 0 ? t('verify.resendIn', { n: left }) : t('verify.resend');
+    if (left > 0) setTimeout(tick, 1000);
+  };
+  return tick;
+}
 
 // Room codes (G188, F134, S304 ...) drifting down behind the sign-in card, sign-in page only.
 // Three depths: small ones are fainter and slower, so the field reads as calm background texture.
@@ -234,7 +277,7 @@ function codeRain() {
 }
 
 function viewLogin(mode = 'login') {
-  document.title = `ICRS · ${t(mode === 'login' ? 'login.title' : 'signup.title')}`;
+  document.title = `ICRS · ${t({ login: 'login.title', forgot: 'forgot.title', reset: 'reset.title' }[mode] || 'signup.title')}`;
   app.innerHTML = `
   <div class="login">
     <section class="login-side">
@@ -268,6 +311,8 @@ function viewLogin(mode = 'login') {
     viewLogin(go.dataset.go);
   });
   if (mode === 'verify' && signup) drawVerify(slot);
+  else if (mode === 'reset' && reset) drawReset(slot);
+  else if (mode === 'forgot' || mode === 'reset') drawForgot(slot);
   else if (mode === 'register' || mode === 'verify') drawRegister(slot);
   else drawSignIn(slot);
 }
@@ -285,6 +330,7 @@ function drawSignIn(slot) {
       <p class="muted">${te('login.subtitle')}</p>
       <label class="field"><span>${te('login.username')}</span><input name="username" autocomplete="username" required dir="ltr" placeholder="202000000@${STUDENT_DOMAIN}"></label>
       <label class="field"><span>${te('login.password')}</span><input name="password" type="password" autocomplete="current-password" required dir="ltr"></label>
+      <a href="#" class="forgot-link" data-go="forgot">${te('login.forgot')}</a>
       <div class="alert error" id="login-error" hidden></div>
       <button class="btn primary block" type="submit">${te('login.submit')}</button>
       <p class="auth-switch">${te('login.noAccount')} <a href="#" data-go="register">${te('login.toSignup')}</a></p>
@@ -298,11 +344,122 @@ function drawSignIn(slot) {
       const { user } = await api('/login', { method: 'POST', body: { username: toAscii(form.username.value), password: form.password.value } });
       await enterApp(user);
     } catch (err) {
-      box.textContent = errText(err);
+      // After a couple of wrong passwords, say how many tries are left before signing in is paused.
+      const d = err.data || {};
+      box.textContent = d.error === 'bad_credentials' && d.left > 0 && d.left <= 3 ? t('err.bad_credentials_left', d) : errText(err);
       box.hidden = false;
     }
   });
   form.username.focus();
+}
+
+function drawForgot(slot) {
+  slot.innerHTML = `
+    <form class="login-card" id="forgot-form" novalidate>
+      <span class="verify-icon">${icon('key')}</span>
+      <h2>${te('forgot.title')}</h2>
+      <p class="muted">${te('forgot.subtitle')}</p>
+      <label class="field"><span>${te('signup.email')}</span><input name="email" type="email" inputmode="email" autocomplete="email" required dir="ltr" placeholder="202000000@${STUDENT_DOMAIN}" value="${esc(reset?.email || '')}"></label>
+      <div class="alert error" id="forgot-error" hidden></div>
+      <button class="btn primary block" type="submit">${icon('mail')}${te('forgot.submit')}</button>
+      <p class="auth-switch"><a href="#" data-go="login">${te('forgot.back')}</a></p>
+    </form>`;
+  const form = $('#forgot-form', slot);
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const box = $('#forgot-error', slot);
+    box.hidden = true;
+    const email = toAscii(form.email.value).trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      box.textContent = t('err.email_format', EMAIL_VARS);
+      box.hidden = false;
+      return;
+    }
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      const res = await api('/password/forgot', { method: 'POST', body: { email } });
+      reset = { ...res, resendAt: Date.now() + res.resendSeconds * 1000 };
+      viewLogin('reset');
+    } catch (err) {
+      btn.disabled = false;
+      box.textContent = errText(err);
+      box.hidden = false;
+    }
+  });
+  form.email.focus();
+}
+
+function drawReset(slot) {
+  slot.innerHTML = `
+    <form class="login-card" id="reset-form" novalidate>
+      <span class="verify-icon">${icon('key')}</span>
+      <h2>${te('reset.title')}</h2>
+      <p class="muted">${te('reset.sentTo')}</p>
+      <div class="verify-to"><bdi dir="ltr">${esc(reset.email)}</bdi></div>
+      ${reset.delivery === 'console'
+        ? `<div class="alert warn">${icon('info')}<span>${te('verify.consoleMode')}</span></div>`
+        : `<p class="muted">${te('verify.checkInbox', { from: reset.from || '' })}</p>`}
+      ${codeBoxesHtml()}
+      <label class="field"><span>${te('reset.newPassword')}</span><input name="password" type="password" autocomplete="new-password" required dir="ltr">
+        <small class="muted">${te('signup.passwordHelp')}</small></label>
+      <label class="field"><span>${te('signup.confirm')}</span><input name="confirm" type="password" autocomplete="new-password" required dir="ltr"></label>
+      <div class="alert error" id="reset-error" hidden></div>
+      <button class="btn primary block" type="submit">${icon('check')}${te('reset.submit')}</button>
+      <div class="verify-links">
+        <button type="button" class="btn ghost sm" id="resend"></button>
+        <a href="#" data-go="forgot">${te('verify.changeEmail')}</a>
+      </div>
+      <p class="muted small">${te('verify.validFor', { n: reset.minutes })}</p>
+    </form>`;
+  const form = $('#reset-form', slot);
+  const boxes = $$('.code-box', form);
+  const errBox = $('#reset-error', form);
+  const fail = msg => {
+    errBox.textContent = msg;
+    errBox.hidden = false;
+  };
+  const code = wireCodeBoxes(boxes, () => form.password.focus());
+  const resend = $('#resend', form);
+  const tick = resendCountdown(resend, () => reset?.resendAt ?? 0);
+  tick();
+  resend.addEventListener('click', async () => {
+    errBox.hidden = true;
+    try {
+      const res = await api('/password/forgot', { method: 'POST', body: { email: reset.email } });
+      reset = { ...reset, ...res, resendAt: Date.now() + res.resendSeconds * 1000 };
+      boxes.forEach(b => { b.value = ''; });
+      boxes[0].focus();
+      toast(t('verify.resent'));
+      tick();
+    } catch (err) {
+      fail(errText(err));
+    }
+  });
+
+  let busy = false;
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (busy) return;
+    errBox.hidden = true;
+    if (code().length !== 4) return fail(t('verify.enterCode'));
+    if (form.password.value !== form.confirm.value) return fail(t('err.password_mismatch'));
+    busy = true;
+    try {
+      const { user } = await api('/password/reset', { method: 'POST', body: { email: reset.email, code: code(), password: form.password.value } });
+      reset = null;
+      toast(t('reset.done', { name: user.name }));
+      await enterApp(user);
+    } catch (err) {
+      busy = false;
+      fail(errText(err));
+      if (/^code_/.test(err.data?.error || '')) {
+        boxes.forEach(b => { b.value = ''; });
+        boxes[0].focus();
+      }
+    }
+  });
+  boxes[0].focus();
 }
 
 function drawRegister(slot) {
@@ -364,7 +521,7 @@ function drawVerify(slot) {
       <div class="verify-to"><bdi dir="ltr">${esc(signup.email)}</bdi></div>
       <p class="muted">${signup.delivery === 'email' ? `${te('verify.checkInbox', { from: signup.from || '' })} ` : ''}${te(signup.role === 'student' ? 'verify.forStudent' : 'verify.forFaculty')}</p>
       ${signup.delivery === 'console' ? `<div class="alert warn">${icon('info')}<span>${te('verify.consoleMode')}</span></div>` : ''}
-      <div class="code-boxes" dir="ltr">${[0, 1, 2, 3].map(i => `<input class="code-box" inputmode="numeric" maxlength="1" aria-label="${te('verify.digit', { n: i + 1 })}" ${i === 0 ? 'autocomplete="one-time-code"' : ''}>`).join('')}</div>
+      ${codeBoxesHtml()}
       <div class="alert error" id="verify-error" hidden></div>
       <button class="btn primary block" type="submit">${icon('check')}${te('verify.submit')}</button>
       <div class="verify-links">
@@ -376,38 +533,11 @@ function drawVerify(slot) {
   const form = $('#verify-form', slot);
   const boxes = $$('.code-box', form);
   const errBox = $('#verify-error', form);
-  const code = () => boxes.map(b => b.value).join('');
-  const fill = digits => {
-    [...digits].slice(0, 4).forEach((d, i) => { boxes[i].value = d; });
-    (boxes[Math.min(digits.length, 3)]).focus();
-    if (code().length === 4) form.requestSubmit();
-  };
-  boxes.forEach((b, i) => {
-    b.addEventListener('input', () => {
-      const digits = toAscii(b.value).replace(/\D/g, '');
-      if (digits.length > 1) return fill(code().slice(0, i) + digits); // typed fast or pasted into one box
-      b.value = digits;
-      if (digits && i < 3) boxes[i + 1].focus();
-      if (code().length === 4) form.requestSubmit();
-    });
-    b.addEventListener('keydown', e => {
-      if (e.key === 'Backspace' && !b.value && i > 0) boxes[i - 1].focus();
-    });
-    b.addEventListener('paste', e => {
-      e.preventDefault();
-      fill(toAscii(e.clipboardData.getData('text')).replace(/\D/g, ''));
-    });
-  });
+  const code = wireCodeBoxes(boxes, () => form.requestSubmit());
 
   // "Resend" waits a minute between codes.
   const resend = $('#resend', form);
-  const tick = () => {
-    if (!resend.isConnected) return;
-    const left = Math.ceil((signup.resendAt - Date.now()) / 1000);
-    resend.disabled = left > 0;
-    resend.textContent = left > 0 ? t('verify.resendIn', { n: left }) : t('verify.resend');
-    if (left > 0) setTimeout(tick, 1000);
-  };
+  const tick = resendCountdown(resend, () => signup?.resendAt ?? 0);
   tick();
   resend.addEventListener('click', async () => {
     errBox.hidden = true;
@@ -502,7 +632,7 @@ function renderShell(pattern) {
             <button class="icon-btn" id="bell" aria-label="${te('notif.title')}">${icon('bell')}${state.unread ? `<span class="bell-count">${state.unread}</span>` : ''}</button>
             <div class="dropdown" id="notif-panel" hidden></div>
           </div>
-          <div class="user-chip"><span class="avatar">${esc(initials(u.name))}</span><span class="user-meta"><b>${esc(u.name)}</b><small>${te(`role.${u.role}`)}</small></span></div>
+          <button type="button" class="user-chip" id="account-btn" title="${te('account.open')}" aria-label="${te('account.open')}"><span class="avatar">${esc(initials(u.name))}</span><span class="user-meta"><b>${esc(u.name)}</b><small>${te(`role.${u.role}`)}</small></span></button>
           <button class="icon-btn" id="logout" title="${te('common.logout')}" aria-label="${te('common.logout')}">${icon('logout', 'rtl-flip')}</button>
         </div>
       </header>
@@ -518,6 +648,7 @@ function renderShell(pattern) {
     route();
   });
   $('#bell').addEventListener('click', toggleNotifications);
+  $('#account-btn').addEventListener('click', accountModal);
   $('#logout').addEventListener('click', async () => {
     await api('/logout', { method: 'POST' }).catch(() => {});
     state.user = null;
@@ -525,6 +656,46 @@ function renderShell(pattern) {
     viewLogin();
   });
   updateClock();
+}
+
+// "My account": who is signed in, and changing the password (the current one is needed). Other devices
+// signed in to the account are signed out by the server; this one stays signed in.
+function accountModal() {
+  const u = state.user;
+  openModal({
+    title: t('account.title'),
+    body: `<div class="account-card"><span class="avatar lg">${esc(initials(u.name))}</span>
+        <div><b>${esc(u.name)}</b><small class="muted">${te(`role.${u.role}`)}</small><bdi dir="ltr" class="muted">${esc(u.email || u.username)}</bdi></div></div>
+      ${u.email || u.role !== 'admin' ? '' : `<p class="hint">${icon('info')}<span>${te('account.noEmail')}</span></p>`}
+      <form class="form" id="password-form">
+        <h4 class="form-title">${icon('key')}${te('account.changePassword')}</h4>
+        <label class="field"><span>${te('account.current')}</span><input name="current" type="password" autocomplete="current-password" required dir="ltr"></label>
+        <label class="field"><span>${te('account.newPassword')}</span><input name="password" type="password" autocomplete="new-password" required dir="ltr">
+          <small class="muted">${te('signup.passwordHelp')}</small></label>
+        <label class="field"><span>${te('signup.confirm')}</span><input name="confirm" type="password" autocomplete="new-password" required dir="ltr"></label>
+        <div class="form-msg"></div>
+        <div class="form-actions"><button type="button" class="btn ghost" data-close>${te('common.cancel')}</button><button class="btn primary" type="submit">${te('account.changePassword')}</button></div>
+      </form>`,
+    onMount(modal, close) {
+      const form = $('#password-form', modal);
+      form.addEventListener('submit', async e => {
+        e.preventDefault();
+        const msg = $('.form-msg', form);
+        msg.innerHTML = '';
+        if (form.password.value !== form.confirm.value) {
+          msg.innerHTML = errorBox(t('err.password_mismatch'));
+          return;
+        }
+        try {
+          const res = await api('/me/password', { method: 'POST', body: { current: form.current.value, password: form.password.value } });
+          close();
+          toast(res.signedOut ? t('account.changedOthers', { n: res.signedOut }) : t('account.changed'));
+        } catch (err) {
+          msg.innerHTML = errorBox(err);
+        }
+      });
+    },
+  });
 }
 
 function updateClock() {
@@ -1601,7 +1772,7 @@ function userModal(user) {
     body: `<form class="form" id="user-form">
       <label class="field"><span>${te('field.fullName')}</span><input name="name" value="${esc(user?.name || '')}" required maxlength="80"></label>
       <div class="field-row">
-        <label class="field"><span>${te('field.username')}</span><input name="username" value="${esc(user?.username || '')}" required pattern="[A-Za-z0-9._\\-]{3,32}" dir="ltr"></label>
+        <label class="field"><span>${te('field.username')}</span><input name="username" value="${esc(user?.username || '')}" required pattern="[A-Za-z0-9._@\\-]{3,100}" dir="ltr"></label>
         <label class="field"><span>${te('field.role')}</span><select name="role">${['student', 'instructor', 'admin'].map(r => option(r, t(`role.${r}`), user?.role || 'student')).join('')}</select></label>
       </div>
       <label class="field"><span>${te('field.email')}</span><input name="email" type="email" value="${esc(user?.email || '')}" dir="ltr"></label>
