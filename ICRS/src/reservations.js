@@ -216,6 +216,14 @@ export function deleteReservations(db, admin, { id = null, status = null } = {})
 
 export const trashCount = db => db.prepare('SELECT COUNT(*) AS n FROM reservations_trash').get().n;
 
+// A request in the trash can only come back while its owner and its room still exist: 'user' or 'room'
+// when one of them was deleted meanwhile, otherwise null.
+function goneOf(db, r) {
+  if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(r.user_id)) return 'user';
+  if (!db.prepare('SELECT 1 FROM classrooms WHERE id = ?').get(r.classroom_id)) return 'room';
+  return null;
+}
+
 export function trashList(db) {
   purgeTrash(db);
   const user = db.prepare('SELECT name, role, username FROM users WHERE id = ?');
@@ -227,28 +235,45 @@ export function trashList(db) {
     return {
       ...r, user_name: u.name || '—', user_role: u.role || 'student', username: u.username || '',
       room_no: room.get(r.classroom_id)?.room_no || '—', deleted_at: t.deleted_at, expires_at: t.expires_at,
+      gone: goneOf(db, r),
     };
   });
   return { items, hours: TRASH_HOURS };
 }
 
 // which: { all: true } | { last: true } | { id }
+// One request (the last, or by id) whose owner or room was deleted is refused with the reason; "all" restores
+// the others and says how many could not come back.
 export function restoreReservations(db, { all = false, last = false, id = null } = {}) {
   purgeTrash(db);
   const rows = all ? db.prepare('SELECT * FROM reservations_trash ORDER BY seq').all()
     : last ? [db.prepare('SELECT * FROM reservations_trash ORDER BY seq DESC LIMIT 1').get()]
       : [db.prepare('SELECT * FROM reservations_trash WHERE reservation_id = ?').get(Number(id) || 0)];
   if (!rows[0]) throw bad('trash_empty');
+  if (!all) {
+    const gone = goneOf(db, JSON.parse(rows[0].data));
+    if (gone) throw new HttpError(409, gone === 'user' ? 'restore_user_gone' : 'restore_room_gone');
+  }
   const columns = db.prepare('PRAGMA table_info(reservations)').all().map(c => c.name);
+  const userExists = db.prepare('SELECT 1 FROM users WHERE id = ?');
   return transaction(db, () => {
+    let restored = 0;
+    let skipped = 0;
     for (const t of rows) {
       const r = JSON.parse(t.data);
+      if (goneOf(db, r)) {
+        skipped++;
+        continue;
+      }
+      // The administrator who answered it may have been deleted too: then it simply has no answerer.
+      if (r.decided_by != null && !userExists.get(r.decided_by)) r.decided_by = null;
       // Keep the original id unless a newer request has taken it meanwhile.
       const idTaken = !!db.prepare('SELECT 1 FROM reservations WHERE id = ?').get(r.id);
       const use = columns.filter(c => c in r && !(c === 'id' && idTaken));
       db.prepare(`INSERT INTO reservations (${use.join(', ')}) VALUES (${use.map(() => '?').join(', ')})`).run(...use.map(c => r[c]));
       db.prepare('DELETE FROM reservations_trash WHERE seq = ?').run(t.seq);
+      restored++;
     }
-    return { restored: rows.length };
+    return { restored, skipped };
   });
 }

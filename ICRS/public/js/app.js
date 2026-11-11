@@ -616,7 +616,7 @@ function renderShell(pattern) {
   app.innerHTML = `
   <div class="layout">
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#/dashboard"><img src="img/logo.png" alt=""><div><b>ICRS</b><small>${te('app.short')}</small></div></a>
+      <a class="brand" href="#/dashboard"><img src="img/icrs-mark.png" alt=""><div><b>ICRS</b><small>${te('app.short')}</small></div></a>
       <nav>${nav}</nav>
       <div class="sidebar-foot">${te('app.university')}<br>${te('app.group')}</div>
     </aside>
@@ -1621,8 +1621,11 @@ async function viewAdminRequests(el, _params, query) {
     <td>${resChip(r.status)}</td>
     <td>${esc(fmtDay(r.deleted_at.slice(0, 10)))} · <span dir="ltr">${esc(clock(r.deleted_at))}</span>
       <small class="danger-text block">${te('requests.goneAt', { time: clock(r.expires_at) })} · ${te('requests.minutesLeft', { n: minutesLeft(r.expires_at) })}</small></td>
-    <td class="actions"><button type="button" class="btn sm" data-restore-id="${r.id}">${icon('upload')}${te('requests.restore')}</button></td>
+    <td class="actions">${r.gone
+      ? `<small class="muted">${te(r.gone === 'user' ? 'requests.goneUser' : 'requests.goneRoom')}</small>`
+      : `<button type="button" class="btn sm" data-restore-id="${r.id}">${icon('upload')}${te('requests.restore')}</button>`}</td>
   </tr>`;
+  const restoredText = res => (res.skipped ? t('requests.restoredSkipped', res) : t('requests.restored', { n: res.restored }));
 
   const restoreButtons = `<button type="button" class="btn sm" data-restore="last">${te('requests.restoreLast')}</button>
     <button type="button" class="btn sm" data-restore="all">${te('requests.restoreAll')}</button>`;
@@ -1669,11 +1672,11 @@ async function viewAdminRequests(el, _params, query) {
   });
   $$('[data-restore]', el).forEach(b => b.addEventListener('click', () => run(
     () => api('/admin/reservations/restore', { method: 'POST', body: { [b.dataset.restore]: true } }),
-    res => t('requests.restored', { n: res.restored }),
+    restoredText,
   )));
   $$('[data-restore-id]', el).forEach(b => b.addEventListener('click', () => run(
     () => api('/admin/reservations/restore', { method: 'POST', body: { id: Number(b.dataset.restoreId) } }),
-    res => t('requests.restored', { n: res.restored }),
+    restoredText,
   )));
 }
 

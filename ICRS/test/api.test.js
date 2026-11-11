@@ -1072,3 +1072,31 @@ test('code emails are capped per visitor address and per day', async () => {
     db.prepare('DELETE FROM mail_log').run();
   }
 });
+
+test('requests whose owner or room was deleted stay in the trash with the reason, without a server error', async () => {
+  const admin = adminLogin();
+  const adminId = db.prepare("SELECT id FROM users WHERE role = 'admin'").get().id;
+  const userId = name => db.prepare('SELECT id FROM users WHERE username = ?').get(name).id;
+  const ownerId = makeAccount('202400020@stu.jazanu.edu.sa', 'owner123');
+  const temp = await call(admin, 'POST', '/api/admin/rooms', { room_no: 'S399', name_en: 'Temp Room', type: 'classroom', capacity: 20 });
+  const past = addDays(today(), -3);
+  const add = db.prepare(`INSERT INTO reservations (user_id, classroom_id, date, start_time, end_time, purpose, status, decided_by)
+    VALUES (?, ?, ?, '10:00', '11:00', 'Old meeting', 'approved', ?)`);
+  const ownerGone = Number(add.run(ownerId, roomId('G091'), past, adminId).lastInsertRowid);
+  const roomGone = Number(add.run(userId('student'), temp.data.id, past, adminId).lastInsertRowid);
+  const fine = Number(add.run(userId('student2'), roomId('G091'), past, adminId).lastInsertRowid);
+  for (const id of [ownerGone, roomGone, fine]) assert.equal((await call(admin, 'DELETE', `/api/admin/reservations/${id}`)).status, 200);
+  assert.equal((await call(admin, 'DELETE', `/api/admin/users/${ownerId}`)).status, 200);
+  assert.equal((await call(admin, 'DELETE', `/api/admin/rooms/${temp.data.id}`)).status, 200);
+
+  const bin = (await call(admin, 'GET', '/api/admin/reservations/trash')).data.items;
+  assert.deepEqual([ownerGone, roomGone, fine].map(id => bin.find(x => x.id === id).gone), ['user', 'room', null]);
+  const restore = body => call(admin, 'POST', '/api/admin/reservations/restore', body);
+  const one = await restore({ id: ownerGone });
+  assert.deepEqual([one.status, one.data.error], [409, 'restore_user_gone']);
+  assert.equal((await restore({ id: roomGone })).data.error, 'restore_room_gone');
+  const all = await restore({ all: true });
+  assert.equal(all.status, 200);
+  assert.equal(all.data.skipped, 2);
+  assert.ok(db.prepare('SELECT 1 FROM reservations WHERE id = ?').get(fine), 'the other request came back');
+});

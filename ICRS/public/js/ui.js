@@ -376,13 +376,29 @@ function enhanceNumber(input) {
   check();
 }
 
+// Tables become cards on phones (style.css): each cell shows its column's name next to its value, and the
+// buttons sit at the bottom of the card instead of off-screen. The names come from the table's header row;
+// empty cells are marked so they take no room in the card.
+function labelTable(table) {
+  const names = [...table.querySelectorAll('thead th')].map(th => th.textContent.trim());
+  for (const row of table.querySelectorAll('tbody tr')) {
+    [...row.children].forEach((td, i) => {
+      if (names[i]) td.dataset.label = names[i];
+      td.classList.toggle('cell-empty', !td.children.length && !td.textContent.trim());
+    });
+  }
+}
+
 export function enhancePickers(root = document) {
   for (const input of root.querySelectorAll('input[type="date"]')) enhanceDate(input);
   for (const input of root.querySelectorAll('input[type="time"]')) enhanceTime(input);
   for (const input of root.querySelectorAll('input[type="number"]')) enhanceNumber(input);
+  if (root.matches?.('table.table')) labelTable(root);
+  for (const table of root.querySelectorAll('table.table')) labelTable(table);
 }
 
-// Every screen is drawn with innerHTML, so new date/time fields are replaced as soon as they appear.
+// Every screen is drawn with innerHTML, so new date/time/number fields are replaced, and new tables
+// labelled for phones, as soon as they appear.
 export function initPickers() {
   enhancePickers(document);
   new MutationObserver(records => {

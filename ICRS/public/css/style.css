@@ -329,7 +329,12 @@ select option, select optgroup { background-color: var(--surface); color: var(--
   background: var(--side); color: var(--side-ink);
 }
 .brand { display: flex; align-items: center; gap: 12px; padding: 18px; color: #fff; text-decoration: none; }
-.brand img { width: 42px; height: 42px; padding: 3px; border-radius: 11px; background: #fff; }
+/* The ICRS symbol (transparent background) straight on the dark sidebar, with the same light halo as on
+   the sign-in page so its teal parts stay readable */
+.brand img {
+  width: 46px; height: auto; display: block; flex: none;
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.9)) drop-shadow(0 0 8px rgba(255, 255, 255, 0.25));
+}
 .brand b { font-size: 18px; letter-spacing: 0.04em; }
 .brand small { display: block; font-size: 12px; opacity: 0.7; }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; padding: 6px 12px; }
@@ -896,6 +901,35 @@ code { padding: 2px 8px; border-radius: 6px; background: var(--line-2); font-fam
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .login-card { padding: 22px; }
   .legend-note { margin-inline-start: 0; }
+
+  /* Tables become cards: one card per row, each value with its column's name (data-label, set in ui.js),
+     and the row's buttons at the bottom of the card, so nothing is hidden off the side of the screen. */
+  .table-wrap { overflow-x: visible; }
+  .table, .table tbody, .table tr, .table td { display: block; width: 100%; }
+  .table thead { display: none; }
+  .table tr { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .table tbody tr:last-child { border-bottom: 0; }
+  .table tbody tr:hover { background: transparent; }
+  /* The column name sits in a fixed strip at the start; the value keeps its own layout (its second line
+     under it, its tag at its natural size) in the rest of the width. */
+  .table td { position: relative; padding: 5px 0; padding-inline-start: 7.2em; border: 0; min-height: 30px; overflow-wrap: anywhere; }
+  .table td::before {
+    content: attr(data-label); position: absolute; inset-inline-start: 0; top: 7px; width: 6.6em;
+    color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.4;
+  }
+  .table td:not([data-label]) { padding-inline-start: 0; }
+  .table td:not([data-label])::before { content: none; }
+  .table td.cell-empty { display: none; }
+  .table td.actions {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding-top: 10px;
+    padding-inline-start: 0; border-top: 1px dashed var(--line); text-align: start; white-space: normal;
+  }
+  .table td.actions::before { content: none; }
+  .table td.actions.cell-empty { display: none; } /* a row with no buttons: no empty strip at the bottom */
+  .table td.actions .btn + .btn { margin-inline-start: 0; }
+  .table tr.is-booking td:first-child, [dir="ltr"] .table tr.is-booking td:first-child { box-shadow: none; }
+  .table tr.is-booking { box-shadow: inset -3px 0 0 var(--res); }
+  [dir="ltr"] .table tr.is-booking { box-shadow: inset 3px 0 0 var(--res); }
   #toast-root { inset-inline: 12px; bottom: 12px; }
 }
 
