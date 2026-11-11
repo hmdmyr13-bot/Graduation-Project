@@ -125,20 +125,26 @@ export function rankRooms(rooms, day, { end, attendees }) {
   }).sort((a, b) => b.score - a.score || a.room_no.localeCompare(b.room_no));
 }
 
-function earliestStart(date) {
-  if (date !== today()) return 0;
-  return Math.ceil(toMin(nowTime()) / 15) * 15;
+// Earliest start (minutes) worth offering on `date`: from now on today, and never before `notBefore`
+// ({ date, start }), the two hours' notice students must give. Infinity when the whole day is too early.
+function earliestStart(date, notBefore = null) {
+  let m = date !== today() ? 0 : Math.ceil(toMin(nowTime()) / 15) * 15;
+  if (notBefore) {
+    if (date < notBefore.date) return Infinity;
+    if (date === notBefore.date) m = Math.max(m, toMin(notBefore.start));
+  }
+  return m;
 }
 
 // When nothing matches, look for the closest windows of the same length that day.
-function nearbyWindows(rooms, day, start, end) {
+function nearbyWindows(rooms, day, start, end, notBefore) {
   const s0 = toMin(start);
   const len = toMin(end) - s0;
   const out = [];
   for (const shift of [30, -30, 60, -60, 90, -90, 120, -120, 180, -180, 240, -240]) {
     const s = s0 + shift;
     const e = s + len;
-    if (s < Math.max(toMin(BOOK_START), earliestStart(day.date)) || e > toMin(BOOK_END)) continue;
+    if (s < Math.max(toMin(BOOK_START), earliestStart(day.date, notBefore)) || e > toMin(BOOK_END)) continue;
     const st = fromMin(s);
     const en = fromMin(e);
     const count = rooms.filter(r => statusOf(r, day, st, en).status === 'available').length;
@@ -148,7 +154,7 @@ function nearbyWindows(rooms, day, start, end) {
   return out.sort((a, b) => a.start.localeCompare(b.start));
 }
 
-export function search(db, q) {
+export function search(db, q, { notBefore = null } = {}) {
   const rooms = db.prepare('SELECT * FROM classrooms ORDER BY room_no').all();
   const day = loadDay(db, q.date);
   const matching = rooms.filter(r => (!q.type || r.type === q.type) && (!q.building || r.building === q.building));
@@ -166,13 +172,37 @@ export function search(db, q) {
     available: ranked,
     unavailable,
     tooSmall: matching.length - fits.length,
-    alternatives: ranked.length ? [] : nearbyWindows(fits, day, q.start, q.end),
+    alternatives: ranked.length ? [] : nearbyWindows(fits, day, q.start, q.end, notBefore),
+  };
+}
+
+// Smart search by room: the nearest windows of `duration` minutes when the room is free (no lecture,
+// booking, pending request or maintenance), from now on, on working days. One window per free gap, so the
+// suggestions are genuinely different times rather than 10:00, 10:15, 10:30 of the same gap.
+export function nextFreeTimes(db, room, { duration = 60, count = 3, horizonDays = 21, notBefore = null } = {}) {
+  const times = [];
+  for (let i = 0; i <= horizonDays && times.length < count; i++) {
+    const d = addDays(today(), i);
+    if (WEEKEND.includes(dayOfWeek(d))) continue;
+    for (const f of freeSlots(room, loadDay(db, d), BOOK_START, BOOK_END)) {
+      const start = Math.max(toMin(f.start), earliestStart(d, notBefore));
+      if (toMin(f.end) - start < duration) continue;
+      times.push({ date: d, start: fromMin(start), end: fromMin(start + duration), freeUntil: f.end });
+      if (times.length === count) break;
+    }
+  }
+  const t = today();
+  return {
+    room,
+    duration,
+    times,
+    maintenance: underMaintenance(room, t) ? { note: room.maintenance_note, until: room.maintenance_until } : null,
   };
 }
 
 // Offered when a booking conflicts: the same room at other times, and similar rooms at the
 // requested time.
-export function alternativesFor(db, room, { date, start, end }, attendees) {
+export function alternativesFor(db, room, { date, start, end }, attendees, notBefore = null) {
   const want = toMin(start);
   const len = toMin(end) - want;
   const times = [];
@@ -182,7 +212,7 @@ export function alternativesFor(db, room, { date, start, end }, attendees) {
     const day = loadDay(db, d);
     const candidates = [];
     for (const f of freeSlots(room, day, BOOK_START, BOOK_END)) {
-      const lo = Math.max(toMin(f.start), earliestStart(d));
+      const lo = Math.max(toMin(f.start), earliestStart(d, notBefore));
       const hi = toMin(f.end) - len;
       if (hi >= lo) candidates.push(Math.min(Math.max(want, lo), hi));
     }

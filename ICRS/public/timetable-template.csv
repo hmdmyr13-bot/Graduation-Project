@@ -1,4 +1,5 @@
-course_code,course_name,section,room,day,start,end,instructor
-COMP 582,Graduation Project Phase - 1,A,F085,Sun,10:00,11:40,Dr. Ahmed Al-Harbi
-COMP 525,Cryptography,A,F134,Mon/Wed,08:00,09:40,Dr. Nasser Al-Faifi
-COMP 315,Web Programming,B,G091,Tue,12:00,13:40,Dr. Hassan Al-Malki
+course_code,course_name,section,activity,sequence,room,day,start,end,instructor
+COMP 582,Graduation Project Phase - 1,A,Theory,1,F085,Sun,10:00,11:40,Dr. Ahmed Al-Harbi
+COMP 525,Cryptography,A,Theory,1,F134,Mon/Wed,08:00,09:40,Dr. Nasser Al-Faifi
+COMP 315,Web Programming,B,Theory,2,F076,Sun/Tue,08:00,09:40,Dr. Hassan Al-Malki
+COMP 315,Web Programming,B1,Lab,2,G091,Tue,12:00,13:40,Dr. Hassan Al-Malki

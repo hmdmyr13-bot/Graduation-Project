@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS schedules (
   classroom_id    INTEGER NOT NULL REFERENCES classrooms(id) ON DELETE CASCADE,
   course_code     TEXT NOT NULL,
   section         TEXT NOT NULL DEFAULT 'A',
+  activity        TEXT CHECK (activity IN ('theory', 'lab')),
+  group_no        TEXT,
   instructor_id   INTEGER REFERENCES users(id) ON DELETE SET NULL,
   instructor_name TEXT,
   day_of_week     INTEGER NOT NULL CHECK (day_of_week BETWEEN 0 AND 6),
@@ -79,6 +81,30 @@ CREATE TABLE IF NOT EXISTS reservations (
 );
 CREATE INDEX IF NOT EXISTS idx_reservations_date ON reservations(date, classroom_id);
 
+-- Sign-ups waiting for their email code (the account is created once the code is right).
+CREATE TABLE IF NOT EXISTS signups (
+  email         TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  role          TEXT NOT NULL CHECK (role IN ('student', 'instructor')),
+  password_hash TEXT NOT NULL,
+  code_hash     TEXT NOT NULL DEFAULT '',
+  expires_at    INTEGER NOT NULL DEFAULT 0,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  sent_at       INTEGER NOT NULL DEFAULT 0,
+  sends         INTEGER NOT NULL DEFAULT 0,
+  first_sent_at INTEGER NOT NULL DEFAULT 0
+);
+
+-- Requests the administrator cleaned up: kept for two hours (restore) and then deleted for good.
+-- data is the reservation row as JSON; seq gives the order of deletion ("restore the last one").
+CREATE TABLE IF NOT EXISTS reservations_trash (
+  seq            INTEGER PRIMARY KEY,
+  reservation_id INTEGER NOT NULL UNIQUE,
+  data           TEXT NOT NULL,
+  deleted_at     TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  deleted_by     INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS notifications (
   id         INTEGER PRIMARY KEY,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -100,6 +126,10 @@ export function openDb(file = DEFAULT_DB) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Databases created before theory/lab support get the new columns.
+  const cols = new Set(db.prepare('PRAGMA table_info(schedules)').all().map(c => c.name));
+  if (!cols.has('activity')) db.exec("ALTER TABLE schedules ADD COLUMN activity TEXT CHECK (activity IN ('theory', 'lab'))");
+  if (!cols.has('group_no')) db.exec('ALTER TABLE schedules ADD COLUMN group_no TEXT');
   return db;
 }
 

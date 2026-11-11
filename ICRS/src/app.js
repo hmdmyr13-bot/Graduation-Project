@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ROOT, transaction } from './db.js';
 import { HttpError, bad } from './http.js';
 import * as auth from './auth.js';
+import * as accounts from './accounts.js';
 import * as avail from './availability.js';
 import * as booking from './reservations.js';
 import * as timetable from './timetable.js';
@@ -19,13 +20,14 @@ const MIME = {
   '.csv': 'text/csv; charset=utf-8',
 };
 const COOKIE = 'icrs_session';
-const MAX_BODY = 2 * 1024 * 1024;
+const MAX_BODY = 12 * 1024 * 1024; // room for an Excel timetable sent as base64
 const ROLES = ['student', 'instructor', 'admin'];
 const TYPES = ['classroom', 'lab', 'grad_lab', 'research_lab'];
+const SEARCH_DURATIONS = [30, 60, 90, 120, 180]; // minutes offered by the smart search by room
 const STATUSES = ['pending', 'approved', 'rejected', 'cancelled'];
 
 const LECTURE_SELECT = `
-  SELECT s.id, s.classroom_id, s.day_of_week, s.start_time, s.end_time, s.course_code, s.section,
+  SELECT s.id, s.classroom_id, s.day_of_week, s.start_time, s.end_time, s.course_code, s.section, s.activity, s.group_no,
          s.instructor_id, c.name AS course_name, COALESCE(u.name, s.instructor_name) AS instructor,
          cl.room_no, cl.name_ar, cl.name_en, cl.building
   FROM schedules s
@@ -185,6 +187,15 @@ export function createApp(db) {
     return { user: publicUser(user) };
   }, 'public');
 
+  // Sign-up with a university email: details → code by email → account (and signed in).
+  on('POST', '/api/register/start', ({ body }) => accounts.startSignup(db, body), 'public');
+  on('POST', '/api/register/resend', ({ body }) => accounts.resendCode(db, body), 'public');
+  on('POST', '/api/register/verify', ({ body, res }) => {
+    const user = accounts.verifySignup(db, body);
+    res.setHeader('Set-Cookie', sessionCookie(auth.createSession(db, user.id), auth.SESSION_SECONDS));
+    return { user: publicUser(user) };
+  }, 'public');
+
   on('POST', '/api/logout', ({ token, res }) => {
     if (token) auth.destroySession(db, token);
     res.setHeader('Set-Cookie', sessionCookie('', 0));
@@ -232,7 +243,7 @@ export function createApp(db) {
     };
   });
 
-  on('GET', '/api/search', ({ query }) => {
+  on('GET', '/api/search', ({ query, user }) => {
     const q = {
       date: query.date, start: query.start, end: query.end,
       attendees: query.attendees ? Number(query.attendees) : null,
@@ -241,7 +252,29 @@ export function createApp(db) {
     };
     booking.validateWindow(q);
     if (q.attendees !== null && (!Number.isInteger(q.attendees) || q.attendees < 1)) throw bad('invalid_attendees');
-    return avail.search(db, q);
+    // Students book at least two hours ahead: a sooner window lists no rooms, only the earliest allowed time.
+    if (user.role !== 'student') return avail.search(db, q);
+    const notBefore = booking.studentEarliest();
+    const mine = booking.activeRoomsOf(db, user.id);
+    const limit = { max: booking.STUDENT_ACTIVE_LIMIT, used: booking.activeCountOf(db, user.id) };
+    if (booking.startsBefore(q, notBefore)) {
+      return { query: q, available: [], unavailable: [], tooSmall: 0, alternatives: [], mine, limit, tooSoon: { ...notBefore, hours: booking.STUDENT_NOTICE_HOURS } };
+    }
+    return { ...avail.search(db, q, { notBefore }), mine, limit };
+  });
+
+  // Smart search by room: type a room code (G188, g-91, …) and get its three nearest free times.
+  on('GET', '/api/search/room', ({ query, user }) => {
+    const typed = String(query.room ?? '').trim();
+    const room = typed && db.prepare('SELECT * FROM classrooms WHERE upper(room_no) = ?').get(timetable.normalizeRoom(typed));
+    if (!room) throw new HttpError(404, 'room_code_not_found', { room: typed });
+    const duration = Number(query.duration || 60);
+    if (!SEARCH_DURATIONS.includes(duration)) throw bad('invalid_duration');
+    if (user.role !== 'student') return avail.nextFreeTimes(db, room, { duration });
+    // For students: times from two hours ahead, and their own request for this room if one is still open.
+    const result = avail.nextFreeTimes(db, room, { duration, notBefore: booking.studentEarliest() });
+    return { ...result, mine: booking.activeRoomsOf(db, user.id).find(a => a.classroom_id === room.id) || null, noticeHours: booking.STUDENT_NOTICE_HOURS,
+      limit: { max: booking.STUDENT_ACTIVE_LIMIT, used: booking.activeCountOf(db, user.id) } };
   });
 
   on('GET', '/api/my/schedule', ({ user }) => {
@@ -264,7 +297,7 @@ export function createApp(db) {
   }));
 
   on('POST', '/api/reservations', ({ user, body }) => booking.createReservation(db, user, body));
-  on('POST', '/api/reservations/:id/cancel', ({ user, params }) => booking.cancelReservation(db, user, params.id));
+  on('POST', '/api/reservations/:id/cancel', ({ user, params, body }) => booking.cancelReservation(db, user, params.id, body.note));
 
   on('GET', '/api/dashboard', ({ user }) => {
     const date = today();
@@ -331,9 +364,21 @@ export function createApp(db) {
       ? db.prepare(`${booking.SELECT} WHERE r.status = ? ORDER BY r.date, r.start_time`).all(status)
       : db.prepare(`${booking.SELECT} ORDER BY r.date DESC, r.start_time DESC`).all();
     const cache = new Map();
-    for (const r of rows) if (r.status === 'pending') r.conflicts = booking.conflictsOfRequest(db, r, cache);
-    return { reservations: rows };
+    for (const r of rows) {
+      if (r.status === 'pending') r.conflicts = booking.conflictsOfRequest(db, r, cache);
+      r.deletable = booking.isDeletable(r);
+    }
+    booking.purgeTrash(db);
+    return { reservations: rows, trashCount: booking.trashCount(db), trashHours: booking.TRASH_HOURS };
   }, 'admin');
+
+  // Cleaning up finished requests; deleted ones wait two hours in the trash, then they are gone for good.
+  on('DELETE', '/api/admin/reservations/:id', ({ user, params }) => booking.deleteReservations(db, user, { id: params.id }), 'admin');
+  on('POST', '/api/admin/reservations/cleanup', ({ user, body }) => booking.deleteReservations(db, user, { status: String(body.status ?? '') }), 'admin');
+  on('GET', '/api/admin/reservations/trash', () => booking.trashList(db), 'admin');
+  on('POST', '/api/admin/reservations/restore', ({ body }) => booking.restoreReservations(db, {
+    all: body.all === true, last: body.last === true, id: body.id ?? null,
+  }), 'admin');
 
   on('POST', '/api/admin/reservations/:id/decision', ({ user, params, body }) =>
     booking.decide(db, user, params.id, body.decision, body.note), 'admin');
@@ -451,15 +496,27 @@ export function createApp(db) {
     return { ok: true };
   }, 'admin');
 
+  // The current timetable: weekly lectures plus the upcoming bookings (approved or pending) that hold rooms.
   on('GET', '/api/admin/timetable', () => ({
     entries: db.prepare(`${LECTURE_SELECT} ORDER BY s.day_of_week, s.start_time, cl.room_no`).all(),
+    reservations: db.prepare(`${booking.SELECT} WHERE r.status IN ('approved', 'pending')
+      AND (r.date > ? OR (r.date = ? AND r.end_time > ?)) ORDER BY r.date, r.start_time`).all(today(), today(), nowTime()),
   }), 'admin');
 
+  // Delete the whole timetable (say, between terms): every room is free again at every lecture time.
+  // Bookings, rooms and courses are kept.
+  on('DELETE', '/api/admin/timetable', () => {
+    const { changes } = db.prepare('DELETE FROM schedules').run();
+    return { deleted: Number(changes) };
+  }, 'admin');
+
+  // Body: { file: base64 of an .xlsx or .csv, name } or { csv: text }, plus mode = replace | append.
+  const upload = body => (body.file != null ? { file: String(body.file), name: String(body.name ?? '') } : { csv: String(body.csv ?? '') });
   on('POST', '/api/admin/timetable/analyze', ({ body }) =>
-    timetable.summarize(timetable.analyze(db, String(body.csv ?? ''), body.mode || 'replace')), 'admin');
+    timetable.summarize(timetable.analyze(db, upload(body), body.mode || 'replace')), 'admin');
 
   on('POST', '/api/admin/timetable/import', ({ body }) =>
-    timetable.importCsv(db, String(body.csv ?? ''), body.mode || 'replace'), 'admin');
+    timetable.importTimetable(db, upload(body), body.mode || 'replace'), 'admin');
 
   on('GET', '/api/admin/timetable.csv', ({ res }) => {
     res.writeHead(200, {
@@ -491,7 +548,7 @@ export function createApp(db) {
     if (!res.headersSent) sendJson(res, 200, result);
   }
 
-  return http.createServer((req, res) => {
+  const server = http.createServer((req, res) => {
     handle(req, res).catch(err => {
       if (res.headersSent) return res.end();
       if (err instanceof HttpError) return sendJson(res, err.status, { error: err.code, ...err.extra });
@@ -499,4 +556,15 @@ export function createApp(db) {
       sendJson(res, 500, { error: 'server_error' });
     });
   });
+  // Requests left in the trash for two hours are deleted for good, even when nobody opens the page.
+  const purge = setInterval(() => {
+    try {
+      booking.purgeTrash(db);
+    } catch {
+      // the database may be closing
+    }
+  }, 5 * 60 * 1000);
+  purge.unref();
+  server.on('close', () => clearInterval(purge));
+  return server;
 }

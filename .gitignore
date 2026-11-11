@@ -3,6 +3,11 @@ ICRS/data/*.db
 ICRS/data/*.db-journal
 ICRS/data/*.db-wal
 ICRS/data/*.db-shm
+# Database copies taken at each checkpoint (real accounts and bookings: never committed)
+ICRS/data/checkpoints/
+
+# Email settings with the sending account's password (copy ICRS/mail.example.json to ICRS/mail.json)
+ICRS/mail.json
 
 # Dependencies / logs
 node_modules/

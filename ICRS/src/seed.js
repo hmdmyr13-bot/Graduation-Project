@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, transaction } from './db.js';
-import { hashPassword } from './auth.js';
+import { hashPassword, verifyPassword } from './auth.js';
 import { notify, notifyAdmins } from './notify.js';
 import { today, addDays, dayOfWeek, toMin, fromMin, WEEKEND } from './time.js';
 import * as timetable from './timetable.js';
@@ -73,7 +73,13 @@ function shuffle(list, rand) {
   return list;
 }
 
-const ADMIN = { username: 'admin', name: 'System Administrator', password: 'admin123', email: 'admin@icrs.local' };
+// The administrator signs in with this username. Only the scrypt hash of the password is kept here,
+// never the password itself.
+export const ADMIN = {
+  username: 'hmdmyr-ICRS-ad@s',
+  name: 'System Administrator',
+  passwordHash: 'scrypt$bdf9028cec14c86c00c9cfbf865ac297$6aa169aa5030bccaeb87ae251b69615e257943413b025300752a56664c93a54b',
+};
 
 const INSTRUCTORS = [
   ['instructor', 'Dr. Ahmed Al-Harbi'],
@@ -228,10 +234,10 @@ function seedReservations(db) {
 
   const plan = [
     ['student', 'F085', next[0], '13:00', 60, 'Graduation project team meeting', 6, 'approved'],
-    ['student', 'F134', next[1], '16:00', 90, 'Cryptography study group', 8, 'pending'],
+    ['student', 'F134', past[1], '16:00', 90, 'Cryptography study group', 8, 'approved'],
     ['student', 'F152', past[0], '14:00', 60, 'Exam revision session', 15, 'rejected', 'Room reserved for a make-up exam'],
     ['student2', 'G091', next[0], '16:00', 60, 'Web Programming project discussion', 5, 'pending'],
-    ['student2', 'G099', next[2], '12:00', 90, 'HCI usability testing session', 4, 'pending'],
+    ['student2', 'G099', past[2], '12:00', 90, 'HCI usability testing session', 4, 'approved'],
     ['instructor', 'F152', next[0], '16:00', 100, 'Extra lecture - Software Engineering', 40, 'approved'],
     ['instructor', 'F111', next[1], '10:00', 60, 'Graduation project supervision', 8, 'approved'],
     ['instructor', 'S301', past[1], '16:00', 100, 'Make-up lecture - Software Project Management', 35, 'approved'],
@@ -271,7 +277,7 @@ export function seed(db, { log = console.log, writeSample = true } = {}) {
     for (const c of coursesData) addCourse.run(c.code, c.name, c.level, c.credits, c.kind, c.track || null);
 
     const addUser = db.prepare('INSERT INTO users (username, name, role, email, password_hash) VALUES (?, ?, ?, ?, ?)');
-    addUser.run(ADMIN.username, ADMIN.name, 'admin', ADMIN.email, hashPassword(ADMIN.password));
+    addUser.run(ADMIN.username, ADMIN.name, 'admin', null, ADMIN.passwordHash);
     const demoHash = hashPassword(DEMO_PASSWORD);
     for (const [username, name] of INSTRUCTORS) addUser.run(username, name, 'instructor', `${username}@icrs.local`, demoHash);
     for (const s of STUDENTS) addUser.run(s.username, s.name, 'student', `${s.username}@icrs.local`, demoHash);
@@ -300,8 +306,33 @@ export function seed(db, { log = console.log, writeSample = true } = {}) {
   log(`[seed] ${rooms.length} rooms, ${coursesData.length} courses, ${INSTRUCTORS.length + STUDENTS.length + 1} users, ${imported.imported} weekly lectures`);
 }
 
-export const DEMO_ACCOUNTS = [
-  { username: ADMIN.username, password: ADMIN.password, role: 'admin' },
-  { username: 'instructor', password: DEMO_PASSWORD, role: 'instructor' },
-  { username: 'student', password: DEMO_PASSWORD, role: 'student' },
-];
+// Databases created before had a demo administrator "admin" / "admin123". It becomes the account above (the
+// same user, so its decisions and notifications stay) and its open sessions end. Returns true when it changed.
+// The demo accounts share a public password (123456). When the site is reachable from outside, nobody may sign
+// in with it: accounts that still have it are locked (their data stays). An administrator can give one a new
+// password from Users, and it works again. Returns how many accounts were locked.
+export function lockDefaultPasswords(db) {
+  const users = db.prepare("SELECT id, password_hash FROM users WHERE role != 'admin'").all()
+    .filter(u => verifyPassword(DEMO_PASSWORD, u.password_hash));
+  const lock = db.prepare("UPDATE users SET password_hash = 'locked' WHERE id = ?");
+  const endSessions = db.prepare('DELETE FROM sessions WHERE user_id = ?');
+  for (const u of users) {
+    lock.run(u.id);
+    endSessions.run(u.id);
+  }
+  return users.length;
+}
+
+export function ensureAdminAccount(db) {
+  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(ADMIN.username)) return false;
+  const old = db.prepare("SELECT id FROM users WHERE role = 'admin' AND username = 'admin'").get();
+  if (old) {
+    db.prepare('UPDATE users SET username = ?, name = ?, email = NULL, password_hash = ? WHERE id = ?')
+      .run(ADMIN.username, ADMIN.name, ADMIN.passwordHash, old.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(old.id);
+  } else {
+    db.prepare("INSERT INTO users (username, name, role, email, password_hash) VALUES (?, ?, 'admin', NULL, ?)")
+      .run(ADMIN.username, ADMIN.name, ADMIN.passwordHash);
+  }
+  return true;
+}

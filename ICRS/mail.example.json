@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "note": "Copy to mail.json (kept out of git). Gmail needs 2-Step Verification and an app password (Google Account > Security > App passwords). Outlook.com accounts refuse password login for sending (535 5.7.139).",
+  "host": "smtp.gmail.com",
+  "port": 587,
+  "security": "starttls",
+  "user": "YOUR-ADDRESS@gmail.com",
+  "pass": "THE-16-LETTER-APP-PASSWORD",
+  "from": "YOUR-ADDRESS@gmail.com"
+}

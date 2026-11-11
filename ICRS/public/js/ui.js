@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { t, fmtDate, fmtMonth, weekdayNames } from './i18n.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -45,12 +45,17 @@ const ICONS = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
   bell: '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+  spark: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+  mail: '<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+  sun: '<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>',
   globe: '<circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
   tool: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
   'chev-left': '<polyline points="15 18 9 12 15 6"/>',
   'chev-right': '<polyline points="9 18 15 12 9 6"/>',
+  'chev-down': '<polyline points="6 9 12 15 18 9"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
   edit: '<path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>',
@@ -109,8 +114,9 @@ export function openModal({ title, body, wide = false, onMount }) {
   });
   document.addEventListener('keydown', onKey);
   $('#modal-root').append(wrap);
+  enhancePickers(wrap); // before focusing, so a date field gets the focus as the app's own picker
   onMount?.(wrap.querySelector('.modal'), close);
-  wrap.querySelector('.modal-b input:not([type=hidden]), .modal-b textarea, .modal-b select')?.focus();
+  wrap.querySelector('.modal-b input:not([type=hidden]), .modal-b .dp-field, .modal-b textarea, .modal-b select')?.focus();
   return close;
 }
 
@@ -165,4 +171,222 @@ export function promptDialog(title, label, { required = false } = {}) {
       },
     });
   });
+}
+
+// ---- Date and time fields ----------------------------------------------------------------
+// The browser's own date/time pickers follow the computer's language and can show Arabic-Indic digits,
+// so the app draws its own: a calendar for dates and hour/minute lists for times, always with the digits
+// 0-9, in both languages. The original <input> stays in the form as a hidden field, so its name, value,
+// FormData and change listeners keep working, and setting .value from code updates what is shown.
+const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function onValueSet(input, render) {
+  Object.defineProperty(input, 'value', {
+    configurable: true,
+    get() { return nativeValue.get.call(this); },
+    set(v) {
+      nativeValue.set.call(this, v);
+      render();
+    },
+  });
+}
+function pickValue(input, value) {
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+let openCalendarState = null; // only one calendar is open at a time: { field, close }
+
+function enhanceDate(input) {
+  const field = document.createElement('button');
+  field.type = 'button';
+  field.className = 'dp-field';
+  field.setAttribute('aria-haspopup', 'dialog');
+  input.before(field);
+  input.type = 'hidden';
+  const render = () => {
+    field.innerHTML = `${icon('calendar')}<span>${input.value ? esc(fmtDate(input.value)) : te('common.pickDate')}</span>`;
+  };
+  onValueSet(input, render);
+  render();
+  field.addEventListener('click', () => {
+    if (openCalendarState?.field === field) openCalendarState.close();
+    else openCalendar(input, field);
+  });
+}
+
+function openCalendar(input, field) {
+  openCalendarState?.close();
+  const today = todayStr();
+  const shown = input.value || today;
+  let year = Number(shown.slice(0, 4));
+  let month = Number(shown.slice(5, 7)) - 1;
+  const min = input.getAttribute('min') || '';
+  const max = input.getAttribute('max') || '';
+  const outOfRange = iso => (min && iso < min) || (max && iso > max);
+  const pop = document.createElement('div');
+  pop.className = 'dp-pop';
+  pop.setAttribute('role', 'dialog');
+  document.body.append(pop);
+
+  const draw = () => {
+    const blanks = new Date(year, month, 1).getDay(); // weeks start on Sunday
+    const days = new Date(year, month + 1, 0).getDate();
+    const cells = Array.from({ length: blanks }, () => '<span></span>');
+    for (let d = 1; d <= days; d++) {
+      const iso = `${year}-${pad(month + 1)}-${pad(d)}`;
+      const cls = [iso === input.value ? 'sel' : '', iso === today ? 'today' : ''].filter(Boolean).join(' ');
+      cells.push(`<button type="button" data-day="${iso}" class="${cls}" ${outOfRange(iso) ? 'disabled' : ''} aria-label="${esc(fmtDate(iso))}">${d}</button>`);
+    }
+    pop.innerHTML = `
+      <div class="dp-head">
+        <button type="button" class="icon-btn" data-step="-1" aria-label="${te('common.prevMonth')}">${icon('chev-left', 'rtl-flip')}</button>
+        <b>${esc(fmtMonth(year, month))}</b>
+        <button type="button" class="icon-btn" data-step="1" aria-label="${te('common.nextMonth')}">${icon('chev-right', 'rtl-flip')}</button>
+      </div>
+      <div class="dp-grid">${weekdayNames().map(w => `<span class="wd">${esc(w)}</span>`).join('')}${cells.join('')}</div>
+      <div class="dp-foot">
+        <button type="button" class="btn ghost sm" data-day="${today}" ${outOfRange(today) ? 'disabled' : ''}>${te('common.today')}</button>
+        ${input.required ? '' : `<button type="button" class="btn ghost sm" data-day="">${te('common.clear')}</button>`}
+      </div>`;
+  };
+  // Fixed to the viewport so cards and dialogs never clip it: under the field, or above it near the bottom.
+  const place = () => {
+    const r = field.getBoundingClientRect();
+    const rtl = getComputedStyle(field).direction === 'rtl';
+    const left = Math.max(8, Math.min(rtl ? r.right - pop.offsetWidth : r.left, innerWidth - pop.offsetWidth - 8));
+    let top = r.bottom + 6;
+    if (top + pop.offsetHeight > innerHeight - 8 && r.top - pop.offsetHeight - 6 >= 8) top = r.top - pop.offsetHeight - 6;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  };
+  const close = () => {
+    pop.remove();
+    field.classList.remove('open');
+    document.removeEventListener('mousedown', outside, true);
+    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('resize', close);
+    window.removeEventListener('hashchange', close);
+    if (openCalendarState?.field === field) openCalendarState = null;
+  };
+  const outside = e => {
+    if (!pop.contains(e.target) && !field.contains(e.target)) close();
+  };
+  const onKey = e => {
+    if (e.key !== 'Escape') return;
+    e.stopPropagation(); // close the calendar, not the dialog it sits in
+    close();
+    field.focus();
+  };
+  const onScroll = e => {
+    if (!pop.contains(e.target)) close();
+  };
+  pop.addEventListener('click', e => {
+    const step = e.target.closest('[data-step]');
+    if (step) {
+      month += Number(step.dataset.step);
+      if (month < 0) { month = 11; year--; }
+      if (month > 11) { month = 0; year++; }
+      draw();
+      place();
+      return;
+    }
+    const day = e.target.closest('[data-day]');
+    if (!day || day.disabled) return;
+    pickValue(input, day.dataset.day);
+    close();
+    field.focus();
+  });
+  document.addEventListener('mousedown', outside, true);
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('scroll', onScroll, true);
+  window.addEventListener('resize', close);
+  window.addEventListener('hashchange', close);
+  draw();
+  place();
+  field.classList.add('open');
+  openCalendarState = { field, close };
+  // Focus the chosen day, else today, else the first day that can be picked.
+  (pop.querySelector('.dp-grid button.sel:not(:disabled)') || pop.querySelector('.dp-grid button.today:not(:disabled)')
+    || pop.querySelector('.dp-grid button:not(:disabled)'))?.focus();
+}
+
+function enhanceTime(input) {
+  const box = document.createElement('span');
+  box.className = 'tp';
+  box.dir = 'ltr';
+  const hours = document.createElement('select');
+  const minutes = document.createElement('select');
+  hours.setAttribute('aria-label', t('common.hour'));
+  minutes.setAttribute('aria-label', t('common.minute'));
+  hours.innerHTML = Array.from({ length: 24 }, (_, h) => `<option>${pad(h)}</option>`).join('');
+  const sep = document.createElement('span');
+  sep.className = 'tp-sep';
+  sep.textContent = ':';
+  box.innerHTML = icon('clock');
+  box.append(hours, sep, minutes);
+  input.before(box);
+  input.type = 'hidden';
+  // Minutes in steps of five, plus the current minute when it falls between (a time such as 09:17 is kept).
+  const render = () => {
+    const [h = '', m = ''] = (input.value || '').split(':');
+    const steps = Array.from({ length: 12 }, (_, i) => pad(i * 5));
+    if (/^\d\d$/.test(m) && !steps.includes(m)) steps.push(m);
+    minutes.innerHTML = steps.sort().map(x => `<option>${x}</option>`).join('');
+    hours.value = h;
+    minutes.value = m;
+  };
+  onValueSet(input, render);
+  render();
+  const update = () => pickValue(input, `${hours.value || '00'}:${minutes.value || '00'}`);
+  hours.addEventListener('change', update);
+  minutes.addEventListener('change', update);
+}
+
+// Number fields (attendees, seats): Chrome draws a number field's digits in the page's language,
+// so Arabic showed ١٢٣. Each one becomes a numeric text field that always shows 0-9: digits typed
+// on an Arabic keyboard (٠-٩, ۰-۹) become 0-9, anything else is dropped, and min/max are checked
+// here because a text field ignores them. Phones still open the number pad (inputmode).
+const toAsciiDigits = s => String(s ?? '').replace(/[٠-٩۰-۹]/g, d => String(d.charCodeAt(0) & 0xf));
+function enhanceNumber(input) {
+  const min = input.getAttribute('min');
+  const max = input.getAttribute('max');
+  input.type = 'text';
+  input.inputMode = 'numeric';
+  input.autocomplete = 'off';
+  input.classList.add('num-field');
+  const check = () => {
+    const n = Number(input.value);
+    const out = input.value !== '' && ((min !== null && n < Number(min)) || (max !== null && n > Number(max)));
+    input.setCustomValidity(out ? t('err.numberRange', { min: min ?? 0, max: max ?? '' }) : '');
+  };
+  input.addEventListener('input', () => {
+    const before = input.value;
+    const clean = toAsciiDigits(before).replace(/\D/g, '');
+    if (clean !== before) {
+      const caret = Math.max(0, (input.selectionStart ?? clean.length) - (before.length - clean.length));
+      input.value = clean;
+      input.setSelectionRange(caret, caret);
+    }
+    check();
+  });
+  input.value = toAsciiDigits(input.value).replace(/\D/g, '');
+  check();
+}
+
+export function enhancePickers(root = document) {
+  for (const input of root.querySelectorAll('input[type="date"]')) enhanceDate(input);
+  for (const input of root.querySelectorAll('input[type="time"]')) enhanceTime(input);
+  for (const input of root.querySelectorAll('input[type="number"]')) enhanceNumber(input);
+}
+
+// Every screen is drawn with innerHTML, so new date/time fields are replaced as soon as they appear.
+export function initPickers() {
+  enhancePickers(document);
+  new MutationObserver(records => {
+    for (const r of records) {
+      for (const n of r.addedNodes) if (n.nodeType === 1) enhancePickers(n.matches('input') ? n.parentNode : n);
+    }
+  }).observe(document.body, { childList: true, subtree: true });
 }

@@ -2,18 +2,13 @@
 import { t, lang, setLang, applyLang, fmtDate, fmtDay, roomName } from './i18n.js';
 import {
   $, $$, esc, te, icon, toast, openModal, confirmDialog, promptDialog, statusChip, resChip, option,
-  loading, emptyState, toMin, fromMin, todayStr, nowHM, addDays, dow, tr,
+  loading, emptyState, toMin, fromMin, todayStr, nowHM, addDays, dow, tr, initPickers,
 } from './ui.js';
+import { initTheme, themeButton } from './theme.js';
 
 const app = document.getElementById('app');
 const state = { user: null, unread: 0, pending: 0, meta: null, timers: [] };
 const roomsFilter = { building: '', type: '', q: '' };
-
-const DEMO = [
-  { role: 'admin', user: 'admin', pass: 'admin123' },
-  { role: 'instructor', user: 'instructor', pass: '123456' },
-  { role: 'student', user: 'student', pass: '123456' },
-];
 
 // ---- API ---------------------------------------------------------------------------------
 async function api(path, { method = 'GET', body } = {}) {
@@ -52,6 +47,7 @@ const errorBox = err => `<div class="alert error">${icon('alert')} ${esc(typeof 
 const typeName = type => t(`type.${type}`);
 const firstName = name => name.replace(/^Dr\.\s*/, '').split(' ')[0];
 const initials = name => name.replace(/^Dr\.\s*/, '').split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase();
+const noteText = note => (note?.startsWith('timetable:') ? t('res.timetableNote', { course: note.slice(10) }) : note || '');
 const isUpcoming = r => r.date > todayStr() || (r.date === todayStr() && r.end_time > nowHM());
 const untilText = date => (date ? t('common.untilDate', { date: fmtDay(date) }) : t('common.untilFurther'));
 
@@ -90,10 +86,14 @@ const NOTIF_ICON = {
 };
 
 // Next quarter hour today, or tomorrow morning when the day is nearly over.
+// Students book at least two hours ahead (the server enforces it; the forms start there already).
+const STUDENT_NOTICE_MIN = 120;
+const noticeMinutes = () => (state.user?.role === 'student' ? STUDENT_NOTICE_MIN : 0);
+
 function defaultWindow() {
   const now = new Date();
   let date = todayStr();
-  let m = Math.max(Math.ceil((now.getHours() * 60 + now.getMinutes()) / 15) * 15, 8 * 60);
+  let m = Math.max(Math.ceil((now.getHours() * 60 + now.getMinutes() + noticeMinutes()) / 15) * 15, 8 * 60);
   if (m + 60 > 21 * 60) {
     date = addDays(date, 1);
     m = 8 * 60;
@@ -101,10 +101,32 @@ function defaultWindow() {
   return { date, start: fromMin(m), end: fromMin(m + 60) };
 }
 
+// The earliest moment a student may book (mirrors the server): now + 2 h rounded up to five minutes,
+// inside booking hours.
+function studentEarliest() {
+  let date = todayStr();
+  let m = Math.ceil((toMin(nowHM()) + STUDENT_NOTICE_MIN) / 5) * 5;
+  if (m >= 24 * 60) {
+    date = addDays(date, 1);
+    m -= 24 * 60;
+  }
+  if (m >= 22 * 60) {
+    date = addDays(date, 1);
+    m = 0;
+  }
+  return { date, start: fromMin(Math.max(m, 7 * 60)) };
+}
+
+// Moves a window so it starts at `to` ({ date, start }) with the same length; null when it no longer fits the day.
+function shiftWindow(w, to) {
+  const len = toMin(w.end) - toMin(w.start);
+  const end = toMin(to.start) + len;
+  return end <= 22 * 60 ? { ...w, date: to.date, start: to.start, end: fromMin(end) } : null;
+}
+
 // ---- Router ------------------------------------------------------------------------------
 const ROUTES = [
   ['/dashboard', viewDashboard],
-  ['/schedule', viewSchedule, ['student', 'instructor']],
   ['/search', viewSearch],
   ['/rooms', viewRooms],
   ['/rooms/:id', viewRoom],
@@ -150,13 +172,73 @@ async function route() {
 
 const reload = () => route();
 
-// ---- Login -------------------------------------------------------------------------------
-function viewLogin() {
-  document.title = `ICRS · ${t('login.title')}`;
+// ---- Sign in / sign up -------------------------------------------------------------------
+// University email (the server checks the same rules); the domain tells students from faculty:
+//   students  202000000@stu.jazanu.edu.sa  9 digits, the first four a year from 2017 to 2040
+//   faculty   aalharbi@jazanu.edu.sa       letters (and digits)
+const STUDENT_DOMAIN = 'stu.jazanu.edu.sa';
+const FACULTY_DOMAIN = 'jazanu.edu.sa';
+const EMAIL_VARS = { student: STUDENT_DOMAIN, faculty: FACULTY_DOMAIN, from: 2017, to: 2040 };
+const toAscii = s => String(s ?? '').replace(/[\u0660-\u0669\u06F0-\u06F9]/g, d => String(d.charCodeAt(0) & 0xf));
+
+// Shown under the email field before anything is typed.
+const emailHelp = () => `<span class="muted block">${te('signup.helpStudent')} <bdi dir="ltr">202000000@${STUDENT_DOMAIN}</bdi></span>
+  <span class="muted block">${te('signup.helpFaculty')} <bdi dir="ltr">name@${FACULTY_DOMAIN}</bdi></span>`;
+
+function emailKind(raw) {
+  const email = toAscii(raw).trim().toLowerCase();
+  if (!email) return null;
+  const m = email.match(/^([^@\s]+)@([^@\s]+)$/);
+  if (!m) return { error: 'email_format' };
+  const [, local, domain] = m;
+  if (domain === STUDENT_DOMAIN) {
+    if (!/^\d+$/.test(local)) return { error: 'student_needs_number' };
+    if (local.length !== 9) return { error: 'student_id_length' };
+    const year = Number(local.slice(0, 4));
+    return year < 2017 || year > 2040 ? { error: 'student_id_year' } : { role: 'student' };
+  }
+  if (domain === FACULTY_DOMAIN) {
+    if (/^\d+$/.test(local)) return { error: 'faculty_needs_name' };
+    return /^[a-z0-9._-]+$/.test(local) && /[a-z]/.test(local) ? { role: 'instructor' } : { error: 'email_local' };
+  }
+  return { error: 'email_domain' };
+}
+
+let signup = null; // the sign-up waiting for its code: { email, role, name, delivery, resendAt, minutes }
+
+// Room codes (G188, F134, S304 ...) drifting down behind the sign-in card, sign-in page only.
+// Three depths: small ones are fainter and slower, so the field reads as calm background texture.
+// Each code fades out before the bottom of the page; CSS keeps them still for reduced motion.
+function codeRain() {
+  // The sign-in column is about half the screen on desktop and the full width on a phone.
+  const width = innerWidth > 960 ? innerWidth * 0.476 : innerWidth;
+  const count = Math.max(9, Math.min(30, Math.round(width / 38)));
+  // Speeds are in pixels per second, so the pace feels the same on short and tall screens.
+  const depths = [
+    { size: [11, 13], alpha: 0.45, speed: 24 },
+    { size: [15, 18], alpha: 0.7, speed: 32 },
+    { size: [21, 26], alpha: 1, speed: 42 },
+  ];
+  const travel = Math.max(innerHeight, 640) * 0.96;
+  const pick = ([a, b]) => a + Math.random() * (b - a);
+  const code = () => 'GFS'[Math.floor(Math.random() * 3)] + String(1 + Math.floor(Math.random() * 320)).padStart(3, '0');
+  let html = '';
+  for (let i = 0; i < count; i++) {
+    const d = depths[i % 3];
+    const secs = travel / (d.speed * pick([0.88, 1.12]));
+    // Spread across the width in even lanes with a little jitter, so they never bunch up.
+    const x = (i + 0.15 + Math.random() * 0.7) / count;
+    html += `<span style="--x:${x.toFixed(3)};--s:${pick(d.size).toFixed(1)}px;--o:${d.alpha};--t:${secs.toFixed(1)}s;--wait:${(-Math.random() * secs).toFixed(1)}s;--y:${(Math.random() * 62).toFixed(1)}%">${code()}</span>`;
+  }
+  return `<div class="code-rain" aria-hidden="true">${html}</div>`;
+}
+
+function viewLogin(mode = 'login') {
+  document.title = `ICRS · ${t(mode === 'login' ? 'login.title' : 'signup.title')}`;
   app.innerHTML = `
   <div class="login">
     <section class="login-side">
-      <div class="login-brand"><img src="img/logo.png" alt=""><span>${te('app.university')}</span></div>
+      <div class="login-brand"><img src="img/icrs-mark.png" alt=""><span>ICRS</span></div>
       <div class="login-hero">
         <h1>${te('app.name')}</h1>
         <p>${te('login.tagline')}</p>
@@ -169,49 +251,204 @@ function viewLogin() {
       <small>${te('app.college')}</small>
     </section>
     <section class="login-main">
-      <div class="login-top"><button class="btn ghost sm" id="lang-btn">${icon('globe')}<span>${te('lang.switch')}</span></button></div>
-      <form class="login-card" id="login-form" novalidate>
-        <h2>${te('login.title')}</h2>
-        <p class="muted">${te('login.subtitle')}</p>
-        <label class="field"><span>${te('login.username')}</span><input name="username" autocomplete="username" required dir="ltr"></label>
-        <label class="field"><span>${te('login.password')}</span><input name="password" type="password" autocomplete="current-password" required dir="ltr"></label>
-        <div class="alert error" id="login-error" hidden></div>
-        <button class="btn primary block" type="submit">${te('login.submit')}</button>
-        <div class="demo">
-          <div class="demo-title">${te('login.demo')}</div>
-          <div class="demo-list">
-            ${DEMO.map(d => `<button type="button" class="demo-btn" data-user="${d.user}" data-pass="${d.pass}">${icon(d.role === 'admin' ? 'tool' : d.role === 'instructor' ? 'user' : 'users')}<b>${te(`role.${d.role}`)}</b><span dir="ltr">${d.user} / ${d.pass}</span></button>`).join('')}
-          </div>
-        </div>
-      </form>
+      ${codeRain()}
+      <div class="login-top"><button class="btn ghost sm" id="lang-btn">${icon('globe')}<span>${te('lang.switch')}</span></button>${themeButton()}</div>
+      <div class="auth-slot" id="auth-slot"></div>
     </section>
   </div>`;
-
   $('#lang-btn').addEventListener('click', () => {
     setLang(lang() === 'ar' ? 'en' : 'ar');
-    viewLogin();
+    viewLogin(mode);
   });
-  const form = $('#login-form');
-  $$('.demo-btn').forEach(b => b.addEventListener('click', () => {
-    form.username.value = b.dataset.user;
-    form.password.value = b.dataset.pass;
-    form.requestSubmit();
-  }));
+  const slot = $('#auth-slot');
+  slot.addEventListener('click', e => {
+    const go = e.target.closest('[data-go]');
+    if (!go) return;
+    e.preventDefault();
+    viewLogin(go.dataset.go);
+  });
+  if (mode === 'verify' && signup) drawVerify(slot);
+  else if (mode === 'register' || mode === 'verify') drawRegister(slot);
+  else drawSignIn(slot);
+}
+
+async function enterApp(user) {
+  await loadSession(user);
+  if (!location.hash || location.hash === '#/') location.hash = '#/dashboard';
+  else route();
+}
+
+function drawSignIn(slot) {
+  slot.innerHTML = `
+    <form class="login-card" id="login-form" novalidate>
+      <h2>${te('login.title')}</h2>
+      <p class="muted">${te('login.subtitle')}</p>
+      <label class="field"><span>${te('login.username')}</span><input name="username" autocomplete="username" required dir="ltr" placeholder="202000000@${STUDENT_DOMAIN}"></label>
+      <label class="field"><span>${te('login.password')}</span><input name="password" type="password" autocomplete="current-password" required dir="ltr"></label>
+      <div class="alert error" id="login-error" hidden></div>
+      <button class="btn primary block" type="submit">${te('login.submit')}</button>
+      <p class="auth-switch">${te('login.noAccount')} <a href="#" data-go="register">${te('login.toSignup')}</a></p>
+    </form>`;
+  const form = $('#login-form', slot);
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    const box = $('#login-error');
+    const box = $('#login-error', slot);
     box.hidden = true;
     try {
-      const { user } = await api('/login', { method: 'POST', body: { username: form.username.value, password: form.password.value } });
-      await loadSession(user);
-      if (!location.hash || location.hash === '#/') location.hash = '#/dashboard';
-      else route();
+      const { user } = await api('/login', { method: 'POST', body: { username: toAscii(form.username.value), password: form.password.value } });
+      await enterApp(user);
     } catch (err) {
       box.textContent = errText(err);
       box.hidden = false;
     }
   });
   form.username.focus();
+}
+
+function drawRegister(slot) {
+  slot.innerHTML = `
+    <form class="login-card" id="signup-form" novalidate>
+      <h2>${te('signup.title')}</h2>
+      <p class="muted">${te('signup.subtitle')}</p>
+      <label class="field"><span>${te('signup.email')}</span><input name="email" type="email" inputmode="email" autocomplete="email" required dir="ltr" placeholder="202000000@${STUDENT_DOMAIN}" value="${esc(signup?.email || '')}"></label>
+      <div class="email-kind" id="email-kind" aria-live="polite">${emailHelp()}</div>
+      <label class="field"><span>${te('signup.name')}</span><input name="name" autocomplete="name" required maxlength="80" value="${esc(signup?.name || '')}"></label>
+      <label class="field"><span>${te('login.password')}</span><input name="password" type="password" autocomplete="new-password" required dir="ltr">
+        <small class="muted">${te('signup.passwordHelp')}</small></label>
+      <label class="field"><span>${te('signup.confirm')}</span><input name="confirm" type="password" autocomplete="new-password" required dir="ltr"></label>
+      <div class="alert error" id="signup-error" hidden></div>
+      <button class="btn primary block" type="submit">${icon('spark')}${te('signup.submit')}</button>
+      <p class="auth-switch">${te('signup.haveAccount')} <a href="#" data-go="login">${te('login.title')}</a></p>
+    </form>`;
+  const form = $('#signup-form', slot);
+  const kindBox = $('#email-kind', slot);
+  const showKind = () => {
+    const k = emailKind(form.email.value);
+    kindBox.innerHTML = !k ? emailHelp()
+      : k.error ? `<span class="kind bad">${icon('alert')}${te(`err.${k.error}`, EMAIL_VARS)}</span>`
+        : `<span class="kind ok">${icon(k.role === 'student' ? 'users' : 'user')}${te(k.role === 'student' ? 'signup.isStudent' : 'signup.isFaculty')}</span>`;
+  };
+  form.email.addEventListener('input', showKind);
+  if (form.email.value) showKind();
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const box = $('#signup-error', slot);
+    box.hidden = true;
+    const fail = msg => {
+      box.textContent = msg;
+      box.hidden = false;
+    };
+    const k = emailKind(form.email.value);
+    if (!k || k.error) return fail(t(`err.${k ? k.error : 'email_format'}`, EMAIL_VARS));
+    if (form.password.value !== form.confirm.value) return fail(t('err.password_mismatch'));
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    try {
+      const res = await api('/register/start', { method: 'POST', body: { email: toAscii(form.email.value), name: form.name.value, password: form.password.value } });
+      signup = { ...res, name: form.name.value.trim(), resendAt: Date.now() + res.resendSeconds * 1000 };
+      viewLogin('verify');
+    } catch (err) {
+      btn.disabled = false;
+      fail(errText(err));
+    }
+  });
+  (form.email.value ? form.name : form.email).focus();
+}
+
+function drawVerify(slot) {
+  slot.innerHTML = `
+    <form class="login-card" id="verify-form" novalidate>
+      <span class="verify-icon">${icon('mail')}</span>
+      <h2>${te('verify.title')}</h2>
+      <p class="muted">${te('verify.sentTo')}</p>
+      <div class="verify-to"><bdi dir="ltr">${esc(signup.email)}</bdi></div>
+      <p class="muted">${signup.delivery === 'email' ? `${te('verify.checkInbox', { from: signup.from || '' })} ` : ''}${te(signup.role === 'student' ? 'verify.forStudent' : 'verify.forFaculty')}</p>
+      ${signup.delivery === 'console' ? `<div class="alert warn">${icon('info')}<span>${te('verify.consoleMode')}</span></div>` : ''}
+      <div class="code-boxes" dir="ltr">${[0, 1, 2, 3].map(i => `<input class="code-box" inputmode="numeric" maxlength="1" aria-label="${te('verify.digit', { n: i + 1 })}" ${i === 0 ? 'autocomplete="one-time-code"' : ''}>`).join('')}</div>
+      <div class="alert error" id="verify-error" hidden></div>
+      <button class="btn primary block" type="submit">${icon('check')}${te('verify.submit')}</button>
+      <div class="verify-links">
+        <button type="button" class="btn ghost sm" id="resend"></button>
+        <a href="#" data-go="register">${te('verify.changeEmail')}</a>
+      </div>
+      <p class="muted small">${te('verify.validFor', { n: signup.minutes })}</p>
+    </form>`;
+  const form = $('#verify-form', slot);
+  const boxes = $$('.code-box', form);
+  const errBox = $('#verify-error', form);
+  const code = () => boxes.map(b => b.value).join('');
+  const fill = digits => {
+    [...digits].slice(0, 4).forEach((d, i) => { boxes[i].value = d; });
+    (boxes[Math.min(digits.length, 3)]).focus();
+    if (code().length === 4) form.requestSubmit();
+  };
+  boxes.forEach((b, i) => {
+    b.addEventListener('input', () => {
+      const digits = toAscii(b.value).replace(/\D/g, '');
+      if (digits.length > 1) return fill(code().slice(0, i) + digits); // typed fast or pasted into one box
+      b.value = digits;
+      if (digits && i < 3) boxes[i + 1].focus();
+      if (code().length === 4) form.requestSubmit();
+    });
+    b.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' && !b.value && i > 0) boxes[i - 1].focus();
+    });
+    b.addEventListener('paste', e => {
+      e.preventDefault();
+      fill(toAscii(e.clipboardData.getData('text')).replace(/\D/g, ''));
+    });
+  });
+
+  // "Resend" waits a minute between codes.
+  const resend = $('#resend', form);
+  const tick = () => {
+    if (!resend.isConnected) return;
+    const left = Math.ceil((signup.resendAt - Date.now()) / 1000);
+    resend.disabled = left > 0;
+    resend.textContent = left > 0 ? t('verify.resendIn', { n: left }) : t('verify.resend');
+    if (left > 0) setTimeout(tick, 1000);
+  };
+  tick();
+  resend.addEventListener('click', async () => {
+    errBox.hidden = true;
+    try {
+      const res = await api('/register/resend', { method: 'POST', body: { email: signup.email } });
+      signup = { ...signup, ...res, resendAt: Date.now() + res.resendSeconds * 1000 };
+      boxes.forEach(b => { b.value = ''; });
+      boxes[0].focus();
+      toast(t('verify.resent'));
+      tick();
+    } catch (err) {
+      errBox.textContent = errText(err);
+      errBox.hidden = false;
+    }
+  });
+
+  let busy = false;
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    if (busy) return;
+    errBox.hidden = true;
+    if (code().length !== 4) {
+      errBox.textContent = t('verify.enterCode');
+      errBox.hidden = false;
+      return;
+    }
+    busy = true;
+    try {
+      const { user } = await api('/register/verify', { method: 'POST', body: { email: signup.email, code: code() } });
+      signup = null;
+      toast(t('verify.welcome', { name: user.name }));
+      await enterApp(user);
+    } catch (err) {
+      busy = false;
+      errBox.textContent = errText(err);
+      errBox.hidden = false;
+      boxes.forEach(b => { b.value = ''; });
+      boxes[0].focus();
+    }
+  });
+  boxes[0].focus();
 }
 
 async function loadSession(user) {
@@ -225,7 +462,6 @@ async function loadSession(user) {
 // ---- Layout ------------------------------------------------------------------------------
 const NAV = [
   { path: '/dashboard', icon: 'home', label: 'nav.dashboard' },
-  { path: '/schedule', icon: 'clock', label: 'nav.schedule', roles: ['student', 'instructor'] },
   { path: '/search', icon: 'search', label: 'nav.search' },
   { path: '/rooms', icon: 'grid', label: 'nav.rooms' },
   { path: '/my', icon: 'calendar', label: 'nav.my' },
@@ -261,6 +497,7 @@ function renderShell(pattern) {
         <div class="clock" id="clock"></div>
         <div class="top-actions">
           <button class="btn ghost sm" id="lang-btn">${icon('globe')}<span>${te('lang.switch')}</span></button>
+          ${themeButton()}
           <div class="bell-wrap">
             <button class="icon-btn" id="bell" aria-label="${te('notif.title')}">${icon('bell')}${state.unread ? `<span class="bell-count">${state.unread}</span>` : ''}</button>
             <div class="dropdown" id="notif-panel" hidden></div>
@@ -368,7 +605,10 @@ function roomCard(r, ctx, best = false) {
     ${!free ? `<p class="rc-occ">${esc(occupantText(r))}</p>` : ''}
     <div class="rc-actions">
       <a class="btn ghost sm" href="#/rooms/${r.id}?date=${ctx.date}">${te('room.dayView')}</a>
-      ${free ? `<button type="button" class="btn primary sm" data-reserve="${r.id}">${te('reserve.button')}</button>` : ''}
+      ${free ? (r.mine
+        ? `<span class="chip r-${r.mine.status}" title="${te('search.mineWhen', { date: fmtDay(r.mine.date), time: tr(r.mine.start, r.mine.end) })}">${te(r.mine.status === 'pending' ? 'search.minePending' : 'search.mineApproved')}</span>`
+        : r.full ? `<span class="chip">${te('search.limitChip')}</span>`
+        : `<button type="button" class="btn primary sm" data-reserve="${r.id}">${te('reserve.button')}</button>`) : ''}
     </div>
   </article>`;
 }
@@ -381,8 +621,33 @@ function conflictBox(data) {
 }
 
 // Reserve Classroom (with Check Booking Conflict and suggested alternatives).
+// The earliest start for a window that has already begun today (now, rounded up to five minutes), or null.
+function startedWindowFrom(date, start, end) {
+  const now = nowHM();
+  if (date !== todayStr() || start >= now || end <= now) return null;
+  const from = fromMin(Math.ceil(toMin(now) / 5) * 5);
+  return from < end ? from : null;
+}
+
 function openReserve(room, init, onDone) {
   const isStudent = state.user.role === 'student';
+  let movedFrom = null;
+  let noticeMoved = null;
+  if (isStudent) {
+    // Students: a time less than two hours away moves to the earliest allowed time, keeping its length.
+    const earliest = studentEarliest();
+    if (`${init.date} ${init.start}` < `${earliest.date} ${earliest.start}`) {
+      const moved = shiftWindow(init, earliest);
+      if (moved) {
+        init = { ...init, ...moved };
+        noticeMoved = moved;
+      }
+    }
+  } else {
+    // Instructors: a time that has already started (a slot freed by a rejected request, say) is booked from now on.
+    movedFrom = startedWindowFrom(init.date, init.start, init.end);
+    if (movedFrom) init = { ...init, start: movedFrom };
+  }
   openModal({
     title: t('reserve.title', { room: room.room_no }),
     body: `
@@ -396,6 +661,8 @@ function openReserve(room, init, onDone) {
         <label class="field"><span>${te('field.attendees')}</span><input type="number" name="attendees" min="1" max="${room.capacity}" value="${esc(init.attendees ?? '')}" placeholder="${te('field.attendeesHint')}"></label>
         <label class="field"><span>${te('field.purpose')}</span><textarea name="purpose" rows="2" maxlength="200" required placeholder="${te('field.purposeHint')}">${esc(init.purpose ?? '')}</textarea></label>
         ${isStudent ? `<p class="hint">${icon('info')}<span>${te('reserve.studentNote')}</span></p>` : ''}
+        ${movedFrom ? `<p class="hint">${icon('clock')}<span>${te('reserve.startedNote', { from: movedFrom })}</span></p>` : ''}
+        ${noticeMoved ? `<p class="hint">${icon('clock')}<span>${te('reserve.noticeMoved', { when: `${fmtDay(noticeMoved.date)} ${tr(noticeMoved.start, noticeMoved.end)}` })}</span></p>` : ''}
         <div id="reserve-conflict"></div>
         <div class="form-actions">
           <button type="button" class="btn ghost" data-close>${te('common.cancel')}</button>
@@ -418,6 +685,24 @@ function openReserve(room, init, onDone) {
           onDone?.();
         } catch (err) {
           btn.disabled = false;
+          if (err.data?.error === 'already_started') {
+            form.start.value = err.data.from;
+            box.innerHTML = `<p class="hint">${icon('clock')}<span>${te('reserve.startedAdjusted', { from: err.data.from })}</span></p>`;
+            return;
+          }
+          if (err.data?.error === 'too_soon') {
+            // Less than two hours away: offer the earliest allowed time with the same length.
+            const moved = shiftWindow(fd, { date: err.data.date, start: err.data.from });
+            if (moved) {
+              form.date.value = moved.date;
+              form.start.value = moved.start;
+              form.end.value = moved.end;
+            }
+            box.innerHTML = `<p class="hint">${icon('clock')}<span>${te(moved ? 'reserve.noticeAdjusted' : 'err.too_soon', {
+              when: moved ? `${fmtDay(moved.date)} ${tr(moved.start, moved.end)}` : '', hours: err.data.hours, from: err.data.from,
+            })}</span></p>`;
+            return;
+          }
           if (err.data?.error !== 'conflict') {
             box.innerHTML = errorBox(err);
             return;
@@ -464,7 +749,7 @@ async function viewDashboard(el) {
     ${statusKpis(dash.counts)}
     <div class="grid-2">
       <section class="card">
-        <div class="card-h"><h2>${te('dash.todayLectures')}</h2><a class="link" href="#/schedule">${te('dash.fullWeek')}</a></div>
+        <div class="card-h"><h2>${te('dash.todayLectures')}</h2></div>
         ${todays.length ? `<div class="agenda">${todays.map(l => lectureRow(l, now)).join('')}</div>` : emptyState('clock', te(sched.lectures.length ? 'dash.noLecturesToday' : 'dash.noLectures'), nextLine)}
       </section>
       <section class="card">
@@ -474,63 +759,206 @@ async function viewDashboard(el) {
     </div>`;
 }
 
-// ---- Weekly schedule ---------------------------------------------------------------------
-async function viewSchedule(el) {
-  const { lectures } = await api('/my/schedule');
-  const today = dow(todayStr());
-  const student = state.user.role === 'student';
-  el.innerHTML = `
-    <div class="page-head"><div><h1>${te('schedule.title')}</h1><p class="muted">${te(student ? 'schedule.subStudent' : 'schedule.subInstructor', { n: lectures.length })}</p></div></div>
-    <div class="week">${[0, 1, 2, 3, 4].map(d => {
-      const list = lectures.filter(l => l.day_of_week === d);
-      return `<section class="week-col${d === today ? ' today' : ''}">
-        <h3>${te(`day.${d}`)}${d === today ? `<span class="chip">${te('common.today')}</span>` : ''}</h3>
-        ${list.length ? list.map(l => `<a class="lec" href="#/rooms/${l.classroom_id}">
-          <span class="lec-time">${esc(tr(l.start_time, l.end_time))}</span>
-          <b>${esc(l.course_code)}</b><span>${esc(l.course_name || '')}</span>
-          <small>${icon('pin')}${esc(l.room_no)} · ${esc(student ? l.instructor || '' : `${t('common.section')} ${l.section}`)}</small>
-        </a>`).join('') : `<div class="empty sm">${te('schedule.free')}</div>`}
-      </section>`;
-    }).join('')}</div>`;
+// ---- Search ------------------------------------------------------------------------------
+// Smart search, two ways: by time (which rooms are free then, ranked) or by room (its three nearest free times).
+const SEARCH_DURATIONS = [30, 60, 90, 120, 180];
+const durationText = m => t(`dur.${m}`);
+const dayLabel = date => (date === todayStr() ? `${t('common.today')} · ${fmtDay(date)}`
+  : date === addDays(todayStr(), 1) ? `${t('common.tomorrow')} · ${fmtDay(date)}` : fmtDate(date));
+
+// The room code field's own suggestion list, styled like the rest of the site in light and dark
+// mode (the browser's built-in list ignored both). Rooms are grouped by floor with their name and
+// seats. Typing filters by code or name; arrow keys move, Enter picks, Escape closes.
+function roomCombo(input, menu, roomsPromise) {
+  const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, '');
+  const floors = state.meta?.buildings || [];
+  const floorRank = b => (floors.includes(b) ? floors.indexOf(b) : floors.length);
+  let rooms = [];
+  let shown = [];
+  let active = -1;
+
+  const setActive = (i, scroll = true) => {
+    const old = menu.querySelector('.combo-opt.active');
+    if (old) old.classList.remove('active');
+    active = i;
+    const opt = i >= 0 ? menu.querySelector(`#room-opt-${i}`) : null;
+    if (!opt) { input.removeAttribute('aria-activedescendant'); return; }
+    opt.classList.add('active');
+    input.setAttribute('aria-activedescendant', opt.id);
+    if (scroll) opt.scrollIntoView({ block: 'nearest' });
+  };
+
+  const draw = () => {
+    const q = norm(input.value);
+    const exact = rooms.find(r => norm(r.room_no) === q);
+    // A complete code (picked or typed) shows the whole list with it marked; anything else filters.
+    shown = !q || exact ? rooms : rooms.filter(r => norm(r.room_no).includes(q) || norm(roomName(r)).includes(q));
+    let html = '';
+    let floor = null;
+    shown.forEach((r, i) => {
+      if (r.building !== floor) {
+        floor = r.building;
+        html += `<div class="combo-group" role="presentation">${te('building.short', { b: floor })}</div>`;
+      }
+      const picked = r === exact;
+      html += `<div class="combo-opt${picked ? ' picked' : ''}" role="option" id="room-opt-${i}" data-i="${i}" aria-selected="${picked}">
+        <b dir="ltr">${esc(r.room_no)}</b><span>${esc(roomName(r))}</span><small>${icon('users')}${r.capacity}</small>${picked ? icon('check', 'combo-check') : '<i></i>'}</div>`;
+    });
+    menu.innerHTML = html || `<div class="combo-empty">${icon('search')}<span>${te('search.roomNoMatch')}</span></div>`;
+    return exact ? shown.indexOf(exact) : (q && shown.length ? 0 : -1);
+  };
+
+  const isOpen = () => !menu.hidden;
+  const show = () => {
+    if (!rooms.length) return;
+    const start = draw();
+    menu.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    menu.scrollTop = 0;
+    setActive(start);
+  };
+  const hide = () => {
+    menu.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    active = -1;
+  };
+  const pick = i => {
+    const r = shown[i];
+    if (!r) return;
+    input.value = r.room_no;
+    hide();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  input.addEventListener('focus', show);
+  input.addEventListener('click', () => { if (!isOpen()) show(); });
+  input.addEventListener('input', show);
+  input.addEventListener('blur', hide);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isOpen()) { show(); return; }
+      const last = shown.length - 1;
+      if (last < 0) return;
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setActive(active < 0 ? (step > 0 ? 0 : last) : Math.min(last, Math.max(0, active + step)));
+    } else if (e.key === 'Enter' && isOpen() && active >= 0) {
+      e.preventDefault(); // pick the room; a second Enter then runs the search
+      pick(active);
+    } else if (e.key === 'Escape' && isOpen()) {
+      e.preventDefault();
+      hide();
+    }
+  });
+  // Keep the focus in the field while choosing with the mouse or a finger.
+  menu.addEventListener('pointerdown', e => e.preventDefault());
+  menu.addEventListener('click', e => {
+    const opt = e.target.closest('.combo-opt');
+    if (opt) pick(Number(opt.dataset.i));
+  });
+  menu.addEventListener('pointermove', e => {
+    const opt = e.target.closest('.combo-opt');
+    if (opt && Number(opt.dataset.i) !== active) setActive(Number(opt.dataset.i), false);
+  });
+
+  roomsPromise.then(list => {
+    rooms = [...list].sort((a, b) => floorRank(a.building) - floorRank(b.building)
+      || String(a.building).localeCompare(String(b.building))
+      || String(a.room_no).localeCompare(String(b.room_no), 'en', { numeric: true }));
+    if (document.activeElement === input) show();
+  });
 }
 
-// ---- Search ------------------------------------------------------------------------------
 async function viewSearch(el, _params, query) {
   const def = defaultWindow();
+  const mode = query.mode === 'room' ? 'room' : 'time';
   const q = {
     date: query.date || def.date, start: query.start || def.start, end: query.end || def.end,
     attendees: query.attendees || '', type: query.type || '', building: query.building || '',
+    room: query.room || '', duration: SEARCH_DURATIONS.includes(Number(query.duration)) ? Number(query.duration) : 60,
   };
+  const roomList = api('/rooms/status').then(d => d.rooms).catch(() => []); // suggestions for the room code
   el.innerHTML = `
     <div class="page-head"><div><h1>${te('search.title')}</h1><p class="muted">${te('search.subtitle')}</p></div></div>
     <div class="search-layout">
-      <form class="card search-form" id="search-form">
-        <label class="field"><span>${te('field.date')}</span><input type="date" name="date" value="${esc(q.date)}" required></label>
-        <div class="field-row">
-          <label class="field"><span>${te('field.from')}</span><input type="time" name="start" value="${esc(q.start)}" required></label>
-          <label class="field"><span>${te('field.to')}</span><input type="time" name="end" value="${esc(q.end)}" required></label>
+      <form class="card search-form" id="search-form" novalidate>
+        <div class="seg search-mode" role="tablist">
+          <button type="button" role="tab" data-mode="time" class="${mode === 'time' ? 'on' : ''}">${icon('clock')}${te('search.byTime')}</button>
+          <button type="button" role="tab" data-mode="room" class="${mode === 'room' ? 'on' : ''}">${icon('door')}${te('search.byRoom')}</button>
         </div>
-        <label class="field"><span>${te('field.attendees')}</span><input type="number" name="attendees" min="1" max="500" value="${esc(q.attendees)}" placeholder="${te('field.attendeesHint')}"></label>
-        <label class="field"><span>${te('field.type')}</span><select name="type">${option('', t('common.any'), q.type)}${state.meta.types.map(x => option(x, typeName(x), q.type)).join('')}</select></label>
-        <label class="field"><span>${te('field.building')}</span><select name="building">${option('', t('common.any'), q.building)}${state.meta.buildings.map(b => option(b, t('building.short', { b }), q.building)).join('')}</select></label>
-        <button class="btn primary block" type="submit">${icon('search')}${te('search.submit')}</button>
+        <fieldset class="search-fields" data-for="time" ${mode === 'time' ? '' : 'hidden disabled'}>
+          <label class="field"><span>${te('field.date')}</span><input type="date" name="date" value="${esc(q.date)}" required></label>
+          <div class="field-row">
+            <label class="field"><span>${te('field.from')}</span><input type="time" name="start" value="${esc(q.start)}" required></label>
+            <label class="field"><span>${te('field.to')}</span><input type="time" name="end" value="${esc(q.end)}" required></label>
+          </div>
+          <label class="field"><span>${te('field.attendees')}</span><input type="number" name="attendees" min="1" max="500" value="${esc(q.attendees)}" placeholder="${te('field.attendeesHint')}"></label>
+          <label class="field"><span>${te('field.type')}</span><select name="type">${option('', t('common.any'), q.type)}${state.meta.types.map(x => option(x, typeName(x), q.type)).join('')}</select></label>
+          <label class="field"><span>${te('field.building')}</span><select name="building">${option('', t('common.any'), q.building)}${state.meta.buildings.map(b => option(b, t('building.short', { b }), q.building)).join('')}</select></label>
+        </fieldset>
+        <fieldset class="search-fields" data-for="room" ${mode === 'room' ? '' : 'hidden disabled'}>
+          <input type="hidden" name="mode" value="room">
+          <p class="search-ask">${icon('door')}<span>${te('search.roomAsk')}</span></p>
+          <div class="field"><span id="room-code-label">${te('search.roomCode')}</span>
+            <div class="combo">
+              <input name="room" value="${esc(q.room)}" placeholder="${te('search.roomPh')}" autocomplete="off" spellcheck="false" required
+                role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="room-menu" aria-labelledby="room-code-label">
+              ${icon('chev-down', 'combo-arrow')}
+              <div class="combo-menu" id="room-menu" role="listbox" aria-labelledby="room-code-label" hidden></div>
+            </div>
+          </div>
+          <label class="field"><span>${te('search.duration')}</span><select name="duration">${SEARCH_DURATIONS.map(m => option(m, durationText(m), q.duration)).join('')}</select></label>
+        </fieldset>
+        <button class="btn primary block" type="submit">${icon('spark')}${te('search.submit')}</button>
         ${state.user.role === 'student' ? `<p class="hint">${icon('info')}<span>${te('search.studentNote')}</span></p>` : ''}
       </form>
       <div id="results"></div>
     </div>`;
 
   const form = $('#search-form', el);
+  const box = $('#results', el);
+  let current = mode;
   const params = () => new URLSearchParams(Object.entries(Object.fromEntries(new FormData(form))).filter(([, v]) => v !== ''));
+
+  roomCombo(form.room, $('#room-menu', el), roomList);
+
+  // Only the active way of searching takes part in the form (a disabled fieldset is skipped).
+  const setMode = m => {
+    current = m;
+    $$('.search-mode button', form).forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+    $$('.search-fields', form).forEach(f => {
+      const on = f.dataset.for === m;
+      f.hidden = !on;
+      f.disabled = !on;
+    });
+  };
+  $$('.search-mode button', form).forEach(b => b.addEventListener('click', () => {
+    if (b.dataset.mode === current) return;
+    setMode(b.dataset.mode);
+    if (current === 'room') {
+      box.innerHTML = roomIntro();
+      form.room.focus();
+    } else form.requestSubmit();
+  }));
+
   form.addEventListener('submit', e => {
     e.preventDefault();
+    if (current === 'room' && !form.room.value.trim()) {
+      form.room.focus();
+      box.innerHTML = roomIntro();
+      return;
+    }
     const target = `#/search?${params()}`;
-    if (location.hash === target) runSearch();
+    if (location.hash === target) run();
     else location.hash = target;
   });
 
+  const run = () => (current === 'room' ? runRoomSearch() : runSearch());
+  const roomIntro = () => `<div class="card empty">${icon('door')}<p>${te('search.roomIntro')}</p></div>`;
+
   async function runSearch() {
     const fd = Object.fromEntries(new FormData(form));
-    const box = $('#results', el);
     box.innerHTML = loading();
     let data;
     try {
@@ -540,6 +968,26 @@ async function viewSearch(el, _params, query) {
       return;
     }
     const ctx = { date: fd.date, start: fd.start, end: fd.end, attendees: fd.attendees || '' };
+    if (data.tooSoon) {
+      // Students book at least two hours ahead: offer the same length of time from the earliest allowed start.
+      const moved = shiftWindow(fd, data.tooSoon);
+      box.innerHTML = `<div class="card empty">${icon('clock')}<p>${te('search.tooSoon', { hours: data.tooSoon.hours })}</p>
+        <span class="muted">${te('search.tooSoonFrom', { when: `${dayLabel(data.tooSoon.date)} ${data.tooSoon.start}` })}</span>
+        ${moved ? `<button type="button" class="btn primary sm" id="use-earliest">${icon('spark')}${te('search.tooSoonUse', { time: tr(moved.start, moved.end) })}</button>` : ''}</div>`;
+      $('#use-earliest', box)?.addEventListener('click', () => {
+        form.date.value = moved.date;
+        form.start.value = moved.start;
+        form.end.value = moved.end;
+        form.requestSubmit();
+      });
+      return;
+    }
+    // Rooms the student already has an open request or booking for cannot be requested again yet.
+    const mine = new Map((data.mine || []).map(m => [m.classroom_id, m]));
+    for (const r of [...data.available, ...data.unavailable]) if (mine.has(r.id)) r.mine = mine.get(r.id);
+    // At most two open bookings per student: at the limit, nothing more can be requested for now.
+    const full = !!data.limit && data.limit.used >= data.limit.max;
+    if (full) for (const r of [...data.available, ...data.unavailable]) r.full = true;
     const byId = new Map([...data.available, ...data.unavailable].map(r => [r.id, r]));
     const best = data.available.slice(0, 3);
     const rest = data.available.slice(3);
@@ -548,11 +996,13 @@ async function viewSearch(el, _params, query) {
         <div><h2>${te('search.found', { n: data.available.length })}</h2><p class="muted">${esc(fmtDate(fd.date))} · ${esc(tr(fd.start, fd.end))}</p></div>
         ${data.unavailable.length ? `<label class="switch"><input type="checkbox" id="show-busy"><span>${te('search.showBusy', { n: data.unavailable.length })}</span></label>` : ''}
       </div>
+      ${full ? `<div class="alert warn">${icon('info')}<span>${te('search.limitReached', { max: data.limit.max })}</span></div>` : ''}
+      ${startedWindowFrom(fd.date, fd.start, fd.end) ? `<p class="hint">${icon('clock')}<span>${te('search.startedNote', { from: startedWindowFrom(fd.date, fd.start, fd.end) })}</span></p>` : ''}
       ${data.tooSmall ? `<p class="hint">${icon('info')}<span>${te('search.tooSmall', { n: data.tooSmall })}</span></p>` : ''}
       ${data.available.length ? '' : `<div class="empty">${icon('search')}<p>${te('search.none')}</p>${data.alternatives.length
         ? `<span class="muted">${te('search.tryTimes')}</span><div class="alt-list">${data.alternatives.map((a, i) => `<button type="button" class="btn sm" data-near="${i}">${esc(tr(a.start, a.end))} · ${te('search.altRooms', { n: a.count })}</button>`).join('')}</div>`
         : ''}</div>`}
-      ${best.length ? `<h3 class="section-title">${icon('star')}${te('search.best')}</h3><div class="room-cards">${best.map(r => roomCard(r, ctx, true)).join('')}</div>` : ''}
+      ${best.length ? `<h3 class="section-title"><span class="live-dot"></span>${te('search.best')}</h3><div class="room-cards">${best.map(r => roomCard(r, ctx, true)).join('')}</div>` : ''}
       ${rest.length ? `<h3 class="section-title">${te('search.others')}</h3><div class="room-cards">${rest.map(r => roomCard(r, ctx)).join('')}</div>` : ''}
       <div id="busy-list" hidden><h3 class="section-title">${te('search.unavailable')}</h3><div class="room-cards">${data.unavailable.map(r => roomCard(r, ctx)).join('')}</div></div>`;
 
@@ -568,7 +1018,49 @@ async function viewSearch(el, _params, query) {
     }));
   }
 
-  runSearch();
+  async function runRoomSearch() {
+    const fd = Object.fromEntries(new FormData(form));
+    if (!String(fd.room || '').trim()) {
+      box.innerHTML = roomIntro();
+      return;
+    }
+    box.innerHTML = loading();
+    let data;
+    try {
+      data = await api(`/search/room?${new URLSearchParams({ room: fd.room.trim(), duration: fd.duration })}`);
+    } catch (err) {
+      box.innerHTML = errorBox(err);
+      return;
+    }
+    const r = data.room;
+    form.room.value = r.room_no;
+    const full = !data.mine && !!data.limit && data.limit.used >= data.limit.max;
+    box.innerHTML = `
+      <div class="results-head">
+        <div><h2>${te('search.roomFound', { n: data.times.length, room: r.room_no })}</h2>
+          <p class="muted">${esc(roomName(r))} · ${te('room.seats', { n: r.capacity })} · ${esc(typeName(r.type))} · ${te('search.forDuration', { d: durationText(data.duration) })}</p></div>
+        <a class="btn ghost sm" href="#/rooms/${r.id}">${icon('calendar')}${te('search.roomSchedule')}</a>
+      </div>
+      ${data.maintenance ? `<div class="alert warn">${icon('tool')}<span>${te(data.maintenance.until ? 'search.roomFaultyUntil' : 'search.roomFaulty', { date: data.maintenance.until ? fmtDay(data.maintenance.until) : '' })}</span></div>` : ''}
+      ${data.mine ? `<div class="alert warn">${icon('info')}<span>${te(data.mine.status === 'pending' ? 'search.roomMinePending' : 'search.roomMineApproved', { room: r.room_no, date: fmtDay(data.mine.date), time: tr(data.mine.start, data.mine.end) })}</span></div>` : ''}
+      ${full ? `<div class="alert warn">${icon('info')}<span>${te('search.limitReached', { max: data.limit.max })}</span></div>` : ''}
+      ${data.noticeHours ? `<p class="hint">${icon('clock')}<span>${te('search.noticeHint', { hours: data.noticeHours })}</span></p>` : ''}
+      ${data.times.length ? `<div class="slot-cards">${data.times.map((s, i) => `
+        <article class="slot-card${i === 0 ? ' first' : ''}">
+          <div class="slot-top"><span class="slot-rank">${i + 1}</span>${i === 0 ? `<span class="reason">${te('search.soonest')}</span>` : ''}</div>
+          <b class="slot-time">${esc(tr(s.start, s.end))}</b>
+          <span class="slot-day">${esc(dayLabel(s.date))}</span>
+          <small class="muted">${te('search.freeUntil', { time: s.freeUntil })}</small>
+          <button type="button" class="btn primary sm" data-slot="${i}" ${data.mine || full ? 'disabled' : ''}>${icon('calendar')}${te('reserve.button')}</button>
+        </article>`).join('')}</div>`
+        : `<div class="card empty">${icon('calendar')}<p>${te('search.roomNone')}</p></div>`}`;
+    $$('[data-slot]', box).forEach(b => b.addEventListener('click', () => {
+      const s = data.times[Number(b.dataset.slot)];
+      openReserve(r, { date: s.date, start: s.start, end: s.end, attendees: '' }, runRoomSearch);
+    }));
+  }
+
+  run();
 }
 
 // ---- Live room status --------------------------------------------------------------------
@@ -811,7 +1303,7 @@ async function viewMyReservations(el, _params, query) {
           <td>${esc(fmtDay(r.date))}</td><td>${esc(tr(r.start_time, r.end_time))}</td>
           <td><a class="room-pill" href="#/rooms/${r.classroom_id}?date=${r.date}">${esc(r.room_no)}</a></td>
           <td>${esc(r.purpose)}${r.attendees ? `<small class="muted block">${te('room.people', { n: r.attendees })}</small>` : ''}</td>
-          <td>${resChip(r.status)}</td><td class="muted">${esc(r.admin_note || '')}</td>
+          <td>${resChip(r.status)}</td><td class="muted">${esc(noteText(r.admin_note))}</td>
           <td class="actions">${isUpcoming(r) && active(r) ? `<button type="button" class="btn ghost sm danger-text" data-cancel="${r.id}">${te('common.cancelBooking')}</button>` : ''}</td>
         </tr>`).join('')}</tbody></table></div>`
         : emptyState('calendar', te('my.empty'))}
@@ -912,41 +1404,106 @@ async function viewAdminDashboard(el) {
 }
 
 async function viewAdminRequests(el, _params, query) {
-  const tabs = ['pending', 'approved', 'rejected', 'cancelled', 'all'];
+  const tabs = ['pending', 'approved', 'rejected', 'cancelled', 'all', 'trash'];
   const tab = tabs.includes(query.tab) ? query.tab : 'pending';
-  const { reservations } = await api(`/admin/reservations${tab === 'all' ? '' : `?status=${tab}`}`);
-  if (tab === 'pending') setPending(reservations.length);
+  const inTrash = tab === 'trash';
+  let reservations;
+  let trashCount;
+  let hours;
+  if (inTrash) {
+    const bin = await api('/admin/reservations/trash');
+    reservations = bin.items;
+    trashCount = bin.items.length;
+    hours = bin.hours;
+  } else {
+    const data = await api(`/admin/reservations${tab === 'all' ? '' : `?status=${tab}`}`);
+    reservations = data.reservations;
+    trashCount = data.trashCount;
+    hours = data.trashHours;
+    if (tab === 'pending') setPending(reservations.length);
+  }
+  const deletable = inTrash ? [] : reservations.filter(r => r.deletable);
+  const tabLabel = x => (x === 'all' ? te('my.tab.all') : x === 'trash' ? te('requests.tab.trash') : te(`rstatus.${x}`));
+  const tabCount = x => (x === 'pending' && state.pending ? ` <span class="count">${state.pending}</span>`
+    : x === 'trash' && trashCount ? ` <span class="count">${trashCount}</span>` : '');
+  const clock = s => s.slice(11, 16); // 'YYYY-MM-DD HH:MM:SS' → 'HH:MM'
+  const minutesLeft = s => Math.max(0, Math.round((new Date(s.replace(' ', 'T')) - Date.now()) / 60000));
+
+  const requestRow = r => `<tr>
+    <td><b>${esc(r.user_name)}</b><small class="muted block">${te(`role.${r.user_role}`)} · <span dir="ltr">${esc(r.username)}</span></small></td>
+    <td><a class="room-pill" href="#/rooms/${r.classroom_id}?date=${r.date}">${esc(r.room_no)}</a><small class="muted block">${te('room.seats', { n: r.capacity })}</small></td>
+    <td>${esc(fmtDay(r.date))}<small class="muted block">${esc(tr(r.start_time, r.end_time))}</small></td>
+    <td>${esc(r.purpose)}${r.attendees ? `<small class="muted block">${te('room.people', { n: r.attendees })}</small>` : ''}${r.admin_note ? `<small class="muted block">“${esc(noteText(r.admin_note))}”</small>` : ''}</td>
+    <td>${resChip(r.status)} ${conflictCell(r)}</td>
+    <td class="actions">${r.status === 'pending' && !r.deletable ? `
+      <button type="button" class="btn sm primary" data-approve="${r.id}" ${r.conflicts?.length ? 'disabled' : ''}>${icon('check')}${te('requests.approve')}</button>
+      <button type="button" class="btn sm ghost" data-reject="${r.id}">${te('requests.reject')}</button>`
+      : r.status === 'approved' && isUpcoming(r) ? `<button type="button" class="btn sm ghost danger-text" data-cancel="${r.id}">${te('common.cancelBooking')}</button>` : ''}
+      ${r.deletable ? `<button type="button" class="icon-btn danger-text" data-delete="${r.id}" title="${te('requests.delete')}" aria-label="${te('requests.delete')}">${icon('trash')}</button>` : ''}</td>
+  </tr>`;
+
+  const trashRow = r => `<tr>
+    <td><b>${esc(r.user_name)}</b><small class="muted block">${te(`role.${r.user_role}`)} · <span dir="ltr">${esc(r.username)}</span></small></td>
+    <td><span class="room-pill">${esc(r.room_no)}</span></td>
+    <td>${esc(fmtDay(r.date))}<small class="muted block">${esc(tr(r.start_time, r.end_time))}</small></td>
+    <td>${esc(r.purpose)}</td>
+    <td>${resChip(r.status)}</td>
+    <td>${esc(fmtDay(r.deleted_at.slice(0, 10)))} · <span dir="ltr">${esc(clock(r.deleted_at))}</span>
+      <small class="danger-text block">${te('requests.goneAt', { time: clock(r.expires_at) })} · ${te('requests.minutesLeft', { n: minutesLeft(r.expires_at) })}</small></td>
+    <td class="actions"><button type="button" class="btn sm" data-restore-id="${r.id}">${icon('upload')}${te('requests.restore')}</button></td>
+  </tr>`;
+
+  const restoreButtons = `<button type="button" class="btn sm" data-restore="last">${te('requests.restoreLast')}</button>
+    <button type="button" class="btn sm" data-restore="all">${te('requests.restoreAll')}</button>`;
+
   el.innerHTML = `
     <div class="page-head"><div><h1>${te('requests.title')}</h1><p class="muted">${te('requests.subtitle')}</p></div></div>
-    <div class="tabs">${tabs.map(x => `<a href="#/admin/requests?tab=${x}" class="${tab === x ? 'on' : ''}">${te(x === 'all' ? 'my.tab.all' : `rstatus.${x}`)}${x === 'pending' && state.pending ? ` <span class="count">${state.pending}</span>` : ''}</a>`).join('')}</div>
+    <div class="tabs">${tabs.map(x => `<a href="#/admin/requests?tab=${x}" class="${tab === x ? 'on' : ''}">${x === 'trash' ? icon('trash') : ''}${tabLabel(x)}${tabCount(x)}</a>`).join('')}</div>
+    ${!inTrash && trashCount ? `<div class="trash-bar">${icon('trash')}<span>${te('requests.trashBar', { n: trashCount, hours })}</span>
+      <span class="trash-actions">${restoreButtons}<a class="btn sm ghost" href="#/admin/requests?tab=trash">${te('requests.viewTrash')}</a></span></div>` : ''}
+    ${inTrash && reservations.length ? `<div class="trash-bar">${icon('clock')}<span>${te('requests.trashBar', { n: trashCount, hours })}</span><span class="trash-actions">${restoreButtons}</span></div>` : ''}
+    ${deletable.length ? `<div class="req-tools">
+      <button type="button" class="btn sm ghost danger-text" id="req-clean">${icon('trash')}${te(tab === 'all' ? 'requests.cleanAll' : 'requests.cleanTab', { n: deletable.length })}</button>
+      <span class="muted small">${te('requests.cleanHint', { hours })}</span></div>` : ''}
     <section class="card flush">
       ${reservations.length ? `<div class="table-wrap"><table class="table">
-        <thead><tr><th>${te('col.requester')}</th><th>${te('col.room')}</th><th>${te('col.when')}</th><th>${te('col.purpose')}</th><th>${te('col.status')}</th><th></th></tr></thead>
-        <tbody>${reservations.map(r => `<tr>
-          <td><b>${esc(r.user_name)}</b><small class="muted block">${te(`role.${r.user_role}`)} · <span dir="ltr">${esc(r.username)}</span></small></td>
-          <td><a class="room-pill" href="#/rooms/${r.classroom_id}?date=${r.date}">${esc(r.room_no)}</a><small class="muted block">${te('room.seats', { n: r.capacity })}</small></td>
-          <td>${esc(fmtDay(r.date))}<small class="muted block">${esc(tr(r.start_time, r.end_time))}</small></td>
-          <td>${esc(r.purpose)}${r.attendees ? `<small class="muted block">${te('room.people', { n: r.attendees })}</small>` : ''}${r.admin_note ? `<small class="muted block">“${esc(r.admin_note)}”</small>` : ''}</td>
-          <td>${resChip(r.status)} ${conflictCell(r)}</td>
-          <td class="actions">${r.status === 'pending' ? `
-            <button type="button" class="btn sm primary" data-approve="${r.id}" ${r.conflicts?.length ? 'disabled' : ''}>${icon('check')}${te('requests.approve')}</button>
-            <button type="button" class="btn sm ghost" data-reject="${r.id}">${te('requests.reject')}</button>`
-            : r.status === 'approved' && isUpcoming(r) ? `<button type="button" class="btn sm ghost danger-text" data-cancel="${r.id}">${te('common.cancelBooking')}</button>` : ''}</td>
-        </tr>`).join('')}</tbody></table></div>`
-        : emptyState('inbox', te('requests.empty'))}
+        <thead><tr><th>${te('col.requester')}</th><th>${te('col.room')}</th><th>${te('col.when')}</th><th>${te('col.purpose')}</th><th>${te('col.status')}</th>${inTrash ? `<th>${te('col.deleted')}</th>` : ''}<th></th></tr></thead>
+        <tbody>${reservations.map(inTrash ? trashRow : requestRow).join('')}</tbody></table></div>`
+        : emptyState(inTrash ? 'trash' : 'inbox', te(inTrash ? 'requests.trashEmpty' : 'requests.empty', { hours }))}
     </section>`;
-  $$('[data-approve]', el).forEach(b => b.addEventListener('click', () => decideRequest(b.dataset.approve, 'approve')));
-  $$('[data-reject]', el).forEach(b => b.addEventListener('click', () => decideRequest(b.dataset.reject, 'reject')));
-  $$('[data-cancel]', el).forEach(b => b.addEventListener('click', async () => {
-    if (!(await confirmDialog(t('requests.confirmCancel'), { okLabel: t('common.cancelBooking'), danger: true }))) return;
+
+  const run = async (fn, message) => {
     try {
-      await api(`/reservations/${b.dataset.cancel}/cancel`, { method: 'POST' });
-      toast(t('my.cancelled'));
+      const res = await fn();
+      toast(message(res));
       reload();
     } catch (err) {
       toast(errText(err), 'error');
     }
+  };
+  $$('[data-approve]', el).forEach(b => b.addEventListener('click', () => decideRequest(b.dataset.approve, 'approve')));
+  $$('[data-reject]', el).forEach(b => b.addEventListener('click', () => decideRequest(b.dataset.reject, 'reject')));
+  $$('[data-cancel]', el).forEach(b => b.addEventListener('click', async () => {
+    const r = reservations.find(x => String(x.id) === b.dataset.cancel);
+    if (r && await cancelBookingAsAdmin(r)) reload();
   }));
+  // One request: no question asked, since it can be restored for two hours.
+  $$('[data-delete]', el).forEach(b => b.addEventListener('click', () => run(
+    () => api(`/admin/reservations/${b.dataset.delete}`, { method: 'DELETE' }),
+    res => t('requests.deleted', { hours: res.hours }),
+  )));
+  $('#req-clean', el)?.addEventListener('click', async () => {
+    if (!(await confirmDialog(t('requests.cleanConfirm', { n: deletable.length, hours }), { okLabel: t('requests.cleanOk'), danger: true }))) return;
+    run(() => api('/admin/reservations/cleanup', { method: 'POST', body: { status: tab } }), res => t('requests.cleaned', { n: res.deleted, hours: res.hours }));
+  });
+  $$('[data-restore]', el).forEach(b => b.addEventListener('click', () => run(
+    () => api('/admin/reservations/restore', { method: 'POST', body: { [b.dataset.restore]: true } }),
+    res => t('requests.restored', { n: res.restored }),
+  )));
+  $$('[data-restore-id]', el).forEach(b => b.addEventListener('click', () => run(
+    () => api('/admin/reservations/restore', { method: 'POST', body: { id: Number(b.dataset.restoreId) } }),
+    res => t('requests.restored', { n: res.restored }),
+  )));
 }
 
 function roomModal(room) {
@@ -1121,28 +1678,161 @@ async function viewAdminUsers(el) {
   }));
 }
 
-// Upload Timetable: analyse first, show the report, then import.
-function analysisReport(a) {
-  const MAX = 40;
-  const list = (title, cls, items) => items.length ? `<details class="report ${cls}" open><summary>${esc(title)} <span class="count">${items.length}</span></summary><ul>${items.slice(0, MAX).join('')}${items.length > MAX ? `<li class="muted">${te('tt.more', { n: items.length - MAX })}</li>` : ''}</ul></details>` : '';
-  const row = n => `<b>${te('tt.row', { n })}</b> `;
-  return `
-    <div class="kpis mini">
-      ${kpi('file', a.totalRows, t('tt.kRows'))}
-      ${kpi('calendar', a.meetings, t('tt.kMeetings'))}
-      ${kpi('check', a.validCount, t('tt.kValid'), 'ok')}
-      ${kpi('x', a.errors.length, t('tt.kErrors'), a.errors.length ? 'busy' : '')}
-      ${kpi('alert', a.conflicts.length, t('tt.kConflicts'), a.conflicts.length ? 'busy' : '')}
-      ${kpi('info', a.warnings.length, t('tt.kWarnings'), a.warnings.length ? 'pending' : '')}
+// Upload Timetable: analyse first (three acceptance conditions), show the report, then apply.
+const MAX_UPLOAD = 8 * 1024 * 1024;
+const actChip = a => (a ? `<span class="chip act-${a}">${te(`act.${a}`)}</span>` : '');
+
+function toBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+// Analysis progress ring. The server answers in a fraction of a second, so the ring gives the analysis a steady
+// 2–5 s run that grows with the size of the timetable, and only completes once the real result has arrived.
+const RING_LEN = 2 * Math.PI * 54;
+const RING_STAGES = [[0, 'tt.stage.read'], [15, 'tt.stage.courses'], [40, 'tt.stage.rooms'], [65, 'tt.stage.instructors'], [90, 'tt.stage.report']];
+const clampMs = ms => Math.min(5000, Math.max(2000, Math.round(ms)));
+const easeInOut = x => (1 - Math.cos(Math.PI * x)) / 2;
+
+const progressRing = fileName => `
+  <div class="tt-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="${te('tt.analyzing')}">
+    <div class="ring-box">
+      <svg class="ring" viewBox="0 0 128 128" aria-hidden="true">
+        <defs><linearGradient id="ring-grad" gradientUnits="userSpaceOnUse" x1="10" y1="10" x2="118" y2="118">
+          <stop offset="0" class="ring-a"/><stop offset="1" class="ring-b"/></linearGradient></defs>
+        <circle class="ring-track" cx="64" cy="64" r="54"/>
+        <circle class="ring-bar" cx="64" cy="64" r="54" stroke-dasharray="${RING_LEN}" stroke-dashoffset="${RING_LEN}"/>
+      </svg>
+      <div class="ring-value" dir="ltr"><b>0</b><span>%</span></div>
     </div>
-    ${a.validCount ? `<p class="muted">${te('tt.statsLine', { rooms: a.stats.rooms, courses: a.stats.courses, linked: a.stats.linkedInstructors, other: a.stats.otherInstructors })}</p>` : ''}
+    <div class="ring-text"><b>${te('tt.analyzing')}</b><span class="ring-stage">${te('tt.stage.read')}</span><small><bdi>${esc(fileName)}</bdi></small></div>
+  </div>`;
+
+// Runs the ring in `box` while `request` is pending; resolves with the request's result at 100 %.
+function playProgress(box, request, estimateMs, durationFor) {
+  const wrap = $('.tt-progress', box);
+  const bar = $('.ring-bar', box);
+  const num = $('.ring-value b', box);
+  const stage = $('.ring-stage', box);
+  return new Promise((resolve, reject) => {
+    const start = performance.now();
+    let duration = estimateMs;
+    let outcome = null;
+    let shown = 0;
+    let stageKey = '';
+    request.then(value => {
+      outcome = { value };
+      duration = Math.max(durationFor(value), performance.now() - start + 600);
+    }, error => { outcome = { error }; });
+    const frame = now => {
+      if (outcome?.error) return reject(outcome.error);
+      if (!wrap.isConnected) return; // the page was left
+      let p = 100 * easeInOut(Math.min((now - start) / duration, 1));
+      if (!outcome) p = Math.min(p, 92); // never finish before the real result is in
+      shown = Math.max(shown, p);
+      const pct = Math.floor(shown);
+      bar.style.strokeDashoffset = RING_LEN * (1 - shown / 100);
+      num.textContent = pct;
+      wrap.setAttribute('aria-valuenow', pct);
+      const key = pct >= 100 ? 'tt.stage.done' : RING_STAGES.filter(([from]) => pct >= from).pop()[1];
+      if (key !== stageKey) {
+        stageKey = key;
+        stage.textContent = t(key);
+      }
+      if (outcome && pct >= 100) {
+        wrap.classList.add('done');
+        setTimeout(() => resolve(outcome.value), 450);
+        return;
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
+// One lecture inside a conflict: time, then only the facts that tell the two lectures apart.
+function meetLine(m, show) {
+  const parts = [];
+  if (show.activity && m.activity) parts.push(actChip(m.activity));
+  if (show.course) parts.push(`<b dir="ltr">${esc(m.course)}</b>${m.name ? ` <span>${esc(m.name)}</span>` : ''}`);
+  parts.push(`<span>${te('tt.sectionN', { s: m.section })}</span>`);
+  if (show.room) parts.push(`<span>${te('tt.roomN', { r: m.room })}</span>`);
+  if (show.instructor && m.instructor) parts.push(`<span>${esc(m.instructor)}</span>`);
+  const where = m.existing ? te('tt.inCurrent') : te('tt.rowN', { n: m.row });
+  return `<li class="meet"><span class="meet-time">${esc(tr(m.start, m.end))}</span>${parts.join('')}<small class="muted">${where}</small></li>`;
+}
+
+const CHECKS = [
+  {
+    key: 'courses',
+    head: c => `<b dir="ltr">${esc(c.course)}</b>${c.name ? ` ${esc(c.name)}` : ''} · ${te('tt.group', { g: c.group })} · ${te(`day.${c.day}`)}`,
+    lines: c => meetLine(c.theory, { activity: true, room: true, instructor: true }) + meetLine(c.lab, { activity: true, room: true, instructor: true }),
+    note: ch => (ch.applicable ? t('chk.courses.groups', { n: ch.groups }) : t('chk.courses.na')),
+  },
+  {
+    key: 'rooms',
+    head: c => `${te('tt.roomN', { r: c.room })} · ${te(`day.${c.day}`)}`,
+    lines: c => meetLine(c.a, { course: true, activity: true, instructor: true }) + meetLine(c.b, { course: true, activity: true, instructor: true }),
+    note: () => '',
+  },
+  {
+    key: 'instructors',
+    head: c => `${esc(c.instructor)} · ${te(`day.${c.day}`)}`,
+    lines: c => meetLine(c.a, { course: true, activity: true, room: true }) + meetLine(c.b, { course: true, activity: true, room: true }),
+    note: ch => (ch.applicable ? '' : t('chk.instructors.na')),
+  },
+];
+
+function checksBlock(a) {
+  return `<div class="conds">${CHECKS.map(def => {
+    const ch = a.checks[def.key];
+    const ok = ch.count === 0;
+    const note = def.note(ch);
+    const details = ok ? '' : `
+      <div class="cond-details" id="chk-${def.key}" hidden>
+        <ul class="conflicts">${ch.items.map(c => `<li class="conflict"><div class="conflict-h">${def.head(c)}</div><ul>${def.lines(c)}</ul></li>`).join('')}</ul>
+        ${ch.count > ch.items.length ? `<p class="muted small">${te('chk.more', { shown: ch.items.length, n: ch.count })}</p>` : ''}
+      </div>`;
+    return `<div class="cond ${ok ? 'ok' : 'fail'}">
+      <div class="cond-item">
+        <span class="cond-mark">${icon(ok ? 'check' : 'x')}</span>
+        <div class="cond-text"><b>${te(`chk.${def.key}.${ok ? 'ok' : 'fail'}`)}${ok ? '' : ` <span class="count">${ch.count}</span>`}</b>
+          <small>${te(`chk.${def.key}.hint`)}${note ? ` ${esc(note)}` : ''}</small></div>
+        ${ok ? '' : `<button type="button" class="btn sm" data-details="chk-${def.key}">${te('chk.show')}</button>`}
+      </div>${details}
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function analysisReport(a, fileName) {
+  const MAX = 40;
+  const list = (title, cls, items) => items.length ? `<details class="report ${cls}"><summary>${esc(title)} <span class="count">${items.length}</span></summary><ul>${items.slice(0, MAX).join('')}${items.length > MAX ? `<li class="muted">${te('tt.more', { n: items.length - MAX })}</li>` : ''}</ul></details>` : '';
+  const row = n => `<b>${te('tt.row', { n })}</b> `;
+  const conflicts = a.checks.courses.count + a.checks.rooms.count + a.checks.instructors.count;
+  const facts = [
+    `<bdi>${esc(fileName)}</bdi>` + (a.sheet ? ` (${te('tt.sheet', { name: a.sheet })})` : ''),
+    te('tt.factRows', { n: a.totalRows }), te('tt.factMeetings', { n: a.meetings }),
+    te('tt.factRooms', { n: a.stats.rooms }), te('tt.factCourses', { n: a.stats.courses }),
+    te('tt.factInstructors', { n: a.stats.instructors }),
+    ...(a.stats.theory || a.stats.lab ? [te('tt.split', { theory: a.stats.theory, lab: a.stats.lab })] : []),
+  ];
+  const verdict = !a.validCount
+    ? `<div class="alert error">${icon('alert')}${te('tt.nothing')}</div>`
+    : a.accepted
+      ? `<div class="verdict ok">${icon('check')}<div><b>${te('tt.accepted')}</b><span>${te('tt.acceptedText')}</span></div></div>`
+      : `<div class="verdict fail">${icon('x')}<div><b>${te('tt.rejected')}</b><span>${te('tt.rejectedText', { n: conflicts })}</span></div></div>`;
+  return `
+    ${verdict}
+    <p class="muted small tt-facts">${facts.join(' · ')}</p>
+    ${a.validCount ? checksBlock(a) : ''}
     ${list(t('tt.errors'), 'error', a.errors.map(e => `<li>${e.row ? row(e.row) : ''}${te(`tterr.${e.code}`, { detail: e.detail ?? '' })}</li>`))}
-    ${list(t('tt.conflicts'), 'error', a.conflicts.map(c => `<li>${row(c.row)}${te(c.withRow ? 'tt.conflictRow' : 'tt.conflictExisting', { course: c.course, room: c.room, day: t(`day.${c.day}`), time: tr(c.start, c.end), other: c.withCourse, withRow: c.withRow ?? '' })}</li>`))}
     ${list(t('tt.warnings'), 'warn', a.warnings.map(w => `<li>${row(w.row)}${te(`tterr.${w.code}`, { detail: w.detail ?? '' })}</li>`))}
     ${list(t('tt.resClashes'), 'warn', a.reservationClashes.map(c => `<li>${te('tt.resClashRow', { user: c.user_name, room: c.room, date: fmtDay(c.date), time: tr(c.start, c.end), course: c.course })}</li>`))}
-    ${a.validCount
+    ${a.accepted
       ? `<div class="analysis-foot"><p>${te(a.mode === 'replace' ? 'tt.readyReplace' : 'tt.readyAppend', { n: a.validCount })}</p><button type="button" class="btn primary" id="do-import">${icon('check')}${te('tt.import')}</button></div>`
-      : `<div class="alert error">${icon('alert')}${te('tt.nothing')}</div>`}`;
+      : ''}`;
 }
 
 async function viewAdminTimetable(el) {
@@ -1156,9 +1846,9 @@ async function viewAdminTimetable(el) {
         </div>
       </div>
       <p class="muted">${te('tt.help')}</p>
-      <div class="cols-hint" dir="ltr"><code>course_code</code><code>section</code><code>room</code><code>day</code><code>start</code><code>end</code><code>instructor</code></div>
+      <div class="cols-hint">${t('tt.cols').split('|').map(c => `<code>${esc(c)}</code>`).join('')}</div>
       <div class="upload-row">
-        <label class="file-drop" id="drop"><input type="file" id="tt-file" accept=".csv,text/csv">${icon('upload')}<span id="file-label">${te('tt.choose')}</span></label>
+        <label class="file-drop" id="drop"><input type="file" id="tt-file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">${icon('upload')}<span id="file-label">${te('tt.choose')}</span></label>
         <div class="mode">
           <label class="radio"><input type="radio" name="mode" value="replace" checked><span>${te('tt.replace')}</span></label>
           <label class="radio"><input type="radio" name="mode" value="append"><span>${te('tt.append')}</span></label>
@@ -1168,28 +1858,40 @@ async function viewAdminTimetable(el) {
       <div id="analysis"></div>
     </section>
     <section class="card">
-      <div class="card-h"><h2>${te('tt.current')}</h2><span class="muted" id="tt-count"></span></div>
+      <div class="card-h"><h2>${te('tt.current')}</h2>
+        <div class="card-actions"><span class="muted" id="tt-count"></span>
+          <button type="button" class="btn sm ghost danger-text" id="tt-clear" hidden>${icon('trash')}${te('tt.clear')}</button></div>
+      </div>
       <div class="toolbar-inline">
+        <div class="seg" id="tt-kind">${['all', 'lectures', 'bookings'].map(k => `<button type="button" data-k="${k}" class="${k === 'all' ? 'on' : ''}">${te(`tt.kind.${k}`)} <span class="seg-n" data-n="${k}"></span></button>`).join('')}</div>
         <select id="tt-day">${option('', t('tt.allDays'), '')}${[0, 1, 2, 3, 4, 5, 6].map(d => option(d, t(`day.${d}`), '')).join('')}</select>
         <input type="search" id="tt-q" placeholder="${te('tt.filterPh')}">
       </div>
       <div class="table-wrap" id="tt-table">${loading()}</div>
     </section>`;
 
-  let csv = '';
+  let upload = null; // { file: base64, name }
+  let fileSize = 0;
+  let busy = false;
   const fileInput = $('#tt-file', el);
   const analyzeBtn = $('#analyze', el);
+  const box = $('#analysis', el);
   const mode = () => $('input[name=mode]:checked', el).value;
   const readFile = file => {
-    if (!file) return;
+    if (!file || busy) return;
+    if (file.size > MAX_UPLOAD) {
+      toast(t('err.too_large'), 'error');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
-      csv = String(reader.result);
+      upload = { file: toBase64(reader.result), name: file.name };
+      fileSize = file.size;
       $('#file-label', el).textContent = file.name;
       analyzeBtn.disabled = false;
-      $('#analysis', el).innerHTML = '';
+      box.innerHTML = '';
     };
-    reader.readAsText(file, 'utf-8');
+    reader.readAsArrayBuffer(file);
   };
   fileInput.addEventListener('change', () => readFile(fileInput.files[0]));
   const drop = $('#drop', el);
@@ -1204,52 +1906,139 @@ async function viewAdminTimetable(el) {
     readFile(e.dataTransfer.files[0]);
   });
   $$('input[name=mode]', el).forEach(r => r.addEventListener('change', () => {
-    $('#analysis', el).innerHTML = '';
+    box.innerHTML = '';
   }));
 
+  // "Show details" buttons open the list of conflicts under their condition.
+  box.addEventListener('click', e => {
+    const btn = e.target.closest('[data-details]');
+    if (!btn) return;
+    const panel = $(`#${btn.dataset.details}`, box);
+    panel.hidden = !panel.hidden;
+    btn.textContent = t(panel.hidden ? 'chk.show' : 'chk.hide');
+  });
+
+  const showReport = report => {
+    box.innerHTML = analysisReport(report, upload.name);
+    $('#do-import', box)?.addEventListener('click', async () => {
+      if (mode() === 'replace' && !(await confirmDialog(t('tt.confirmReplace'), { okLabel: t('tt.import') }))) return;
+      try {
+        const res = await api('/admin/timetable/import', { method: 'POST', body: { ...upload, mode: mode() } });
+        toast(t('tt.imported', { n: res.imported }));
+        box.innerHTML = '';
+        loadTable();
+      } catch (err) {
+        if (err?.data?.checks) showReport(err.data); // the timetable changed since the analysis
+        toast(errText(err), 'error');
+      }
+    });
+  };
+
+  // While the analysis runs, the file, mode and button are locked and the progress ring plays.
+  const lock = on => {
+    busy = on;
+    for (const c of [analyzeBtn, fileInput, ...$$('input[name=mode]', el)]) c.disabled = on;
+  };
   analyzeBtn.addEventListener('click', async () => {
-    const box = $('#analysis', el);
-    box.innerHTML = loading();
+    lock(true);
+    box.innerHTML = progressRing(upload.name);
     try {
-      const report = await api('/admin/timetable/analyze', { method: 'POST', body: { csv, mode: mode() } });
-      box.innerHTML = analysisReport(report);
-      $('#do-import', box)?.addEventListener('click', async () => {
-        if (mode() === 'replace' && !(await confirmDialog(t('tt.confirmReplace'), { okLabel: t('tt.import') }))) return;
-        try {
-          const res = await api('/admin/timetable/import', { method: 'POST', body: { csv, mode: mode() } });
-          toast(t('tt.imported', { n: res.imported }));
-          box.innerHTML = '';
-          loadTable();
-        } catch (err) {
-          toast(errText(err), 'error');
-        }
-      });
+      const request = api('/admin/timetable/analyze', { method: 'POST', body: { ...upload, mode: mode() } });
+      // First guess from the file size; once the result is in, the run length follows the number of rows read.
+      const report = await playProgress(box, request, clampMs(2000 + fileSize / 25), r => clampMs(2000 + r.totalRows * 6.5));
+      showReport(report);
     } catch (err) {
       box.innerHTML = errorBox(err);
+    } finally {
+      lock(false);
     }
   });
 
-  let entries = [];
+  // The current timetable: weekly lectures and the upcoming bookings that hold rooms, in one table.
+  let rows = [];
+  let kind = 'all';
+  const lectureRow = e => `<tr><td>${te(`day.${e.day_of_week}`)}</td><td>${esc(tr(e.start_time, e.end_time))}</td>
+    <td><b>${esc(e.course_code)}</b><small class="muted block">${esc(e.course_name || '')}</small></td><td>${esc(e.section)} ${actChip(e.activity)}</td>
+    <td><a class="room-pill" href="#/rooms/${e.classroom_id}">${esc(e.room_no)}</a></td><td>${esc(e.instructor || '')}</td><td></td></tr>`;
+  const bookingRow = r => `<tr class="is-booking"><td>${te(`day.${dow(r.date)}`)}<small class="muted block">${esc(fmtDay(r.date))}</small></td>
+    <td>${esc(tr(r.start_time, r.end_time))}</td>
+    <td><span class="chip kind-booking">${icon('calendar')}${te('tt.booking')}</span> <b>${esc(r.purpose)}</b>${r.attendees ? `<small class="muted block">${te('room.people', { n: r.attendees })}</small>` : ''}</td>
+    <td>${resChip(r.status)}</td>
+    <td><a class="room-pill" href="#/rooms/${r.classroom_id}?date=${r.date}">${esc(r.room_no)}</a></td>
+    <td>${esc(r.user_name)}<small class="muted block">${te(`role.${r.user_role}`)}</small></td>
+    <td class="actions">${r.status === 'approved'
+      ? `<button type="button" class="btn sm ghost danger-text" data-cancel-booking="${r.id}">${te('common.cancelBooking')}</button>`
+      : `<a class="btn sm ghost" href="#/admin/requests">${te('tt.review')}</a>`}</td></tr>`;
   const drawTable = () => {
     const day = $('#tt-day', el).value;
     const q = $('#tt-q', el).value.trim().toLowerCase();
-    const list = entries.filter(e => (day === '' || e.day_of_week === Number(day))
-      && (!q || [e.course_code, e.course_name, e.room_no, e.instructor].some(v => String(v || '').toLowerCase().includes(q))));
-    $('#tt-count', el).textContent = t('tt.count', { n: list.length, total: entries.length });
+    const list = rows.filter(x => (kind === 'all' || x.kind === kind) && (day === '' || x.dow === Number(day))
+      && (!q || x.text.some(v => String(v || '').toLowerCase().includes(q))));
+    // A weekly view sorts by weekday; bookings alone read best by date.
+    list.sort(kind === 'bookings'
+      ? (a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start)
+      : (a, b) => a.dow - b.dow || a.start.localeCompare(b.start) || (a.kind === b.kind ? 0 : a.kind === 'lectures' ? -1 : 1) || (a.date || '').localeCompare(b.date || ''));
+    $('#tt-count', el).textContent = t('tt.count', { n: list.length, total: rows.length });
     $('#tt-table', el).innerHTML = list.length ? `<table class="table">
-      <thead><tr><th>${te('col.day')}</th><th>${te('col.time')}</th><th>${te('col.course')}</th><th>${te('common.section')}</th><th>${te('col.room')}</th><th>${te('col.instructor')}</th></tr></thead>
-      <tbody>${list.map(e => `<tr><td>${te(`day.${e.day_of_week}`)}</td><td>${esc(tr(e.start_time, e.end_time))}</td>
-        <td><b>${esc(e.course_code)}</b><small class="muted block">${esc(e.course_name || '')}</small></td><td>${esc(e.section)}</td>
-        <td><a class="room-pill" href="#/rooms/${e.classroom_id}">${esc(e.room_no)}</a></td><td>${esc(e.instructor || '')}</td></tr>`).join('')}</tbody></table>`
+      <thead><tr><th>${te('col.day')}</th><th>${te('col.time')}</th><th>${te('tt.colWhat')}</th><th>${te('tt.colSection')}</th><th>${te('col.room')}</th><th>${te('tt.colWho')}</th><th></th></tr></thead>
+      <tbody>${list.map(x => (x.kind === 'lectures' ? lectureRow(x.item) : bookingRow(x.item))).join('')}</tbody></table>`
       : emptyState('calendar', te('tt.empty'));
   };
   const loadTable = async () => {
-    entries = (await api('/admin/timetable')).entries;
+    const data = await api('/admin/timetable');
+    rows = [
+      ...data.entries.map(e => ({ kind: 'lectures', dow: e.day_of_week, start: e.start_time, item: e, text: [e.course_code, e.course_name, e.room_no, e.instructor] })),
+      ...data.reservations.map(r => ({ kind: 'bookings', dow: dow(r.date), date: r.date, start: r.start_time, item: r, text: [r.purpose, r.room_no, r.user_name] })),
+    ];
+    const counts = { all: rows.length, lectures: data.entries.length, bookings: data.reservations.length };
+    $$('[data-n]', el).forEach(s => { s.textContent = counts[s.dataset.n]; });
+    $('#tt-clear', el).hidden = !data.entries.length;
     drawTable();
   };
+  // Delete the whole timetable: all rooms become free at the lecture times; bookings stay.
+  $('#tt-clear', el).addEventListener('click', async () => {
+    const n = rows.filter(x => x.kind === 'lectures').length;
+    if (!(await confirmDialog(t('tt.clearConfirm', { n }), { okLabel: t('tt.clear'), danger: true }))) return;
+    try {
+      const res = await api('/admin/timetable', { method: 'DELETE' });
+      toast(t('tt.cleared', { n: res.deleted }));
+      loadTable();
+    } catch (err) {
+      toast(errText(err), 'error');
+    }
+  });
+  $$('#tt-kind button', el).forEach(b => b.addEventListener('click', () => {
+    kind = b.dataset.k;
+    $$('#tt-kind button', el).forEach(x => x.classList.toggle('on', x === b));
+    drawTable();
+  }));
   $('#tt-day', el).addEventListener('change', drawTable);
   $('#tt-q', el).addEventListener('input', drawTable);
+  // An approved booking can be cancelled (an emergency, say); the reason goes to its owner.
+  $('#tt-table', el).addEventListener('click', async e => {
+    const btn = e.target.closest('[data-cancel-booking]');
+    if (!btn) return;
+    const r = rows.find(x => x.kind === 'bookings' && String(x.item.id) === btn.dataset.cancelBooking)?.item;
+    if (r && await cancelBookingAsAdmin(r)) loadTable();
+  });
   loadTable();
+}
+
+// Administrator cancels someone's booking with an optional reason; resolves true when cancelled.
+async function cancelBookingAsAdmin(r) {
+  const reason = await promptDialog(
+    t('cancel.title', { room: r.room_no, date: fmtDay(r.date), time: tr(r.start_time, r.end_time) }),
+    t('cancel.reasonLabel'),
+  );
+  if (reason === null) return false;
+  try {
+    await api(`/reservations/${r.id}/cancel`, { method: 'POST', body: { note: reason } });
+    toast(t('cancel.done'));
+    return true;
+  } catch (err) {
+    toast(errText(err), 'error');
+    return false;
+  }
 }
 
 // ---- Boot --------------------------------------------------------------------------------
@@ -1263,6 +2052,8 @@ setInterval(updateClock, 15000);
 
 (async function boot() {
   applyLang();
+  initTheme();
+  initPickers();
   try {
     await loadSession();
   } catch {

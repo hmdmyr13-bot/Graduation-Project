@@ -16,8 +16,11 @@ export function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(actual, expected);
 }
 
+// People sign in with their university email (or, for the administrator and older accounts, a username).
 export function login(db, username, password) {
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+  const id = String(username).trim();
+  const user = db.prepare('SELECT * FROM users WHERE username = ? OR lower(email) = lower(?) ORDER BY username = ? DESC LIMIT 1')
+    .get(id, id, id);
   return user && verifyPassword(password, user.password_hash) ? user : null;
 }
 
